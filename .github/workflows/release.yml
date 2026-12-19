@@ -28,7 +28,7 @@ jobs:
 
       # Primary version 1.21.1 (default) — 4 loaders.
       - name: Build 1.21.1 loaders
-        run: ./gradlew :fabric:build :forge:build :bukkit:build :neoforge:build --no-daemon
+        run: ./gradlew :common:cliJar :fabric:build :forge:build :bukkit:build :neoforge:build --no-daemon
 
       - name: Build 1.20.1 loaders
         run: ./gradlew :fabric:build :forge:build :bukkit:build -Pmc=1.20.1 --no-daemon
@@ -48,6 +48,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
+            common/build/libs/obsidian-cli.jar
             fabric/build/libs/*.jar
             forge/build/libs/*.jar
             bukkit/build/libs/*.jar

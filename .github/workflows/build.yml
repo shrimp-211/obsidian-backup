@@ -70,7 +70,12 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Build common
-        run: ./gradlew :common:build --no-daemon
+        run: ./gradlew :common:build :common:cliJar --configure-on-demand --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: obsidian-cli
+          path: common/build/libs/obsidian-cli.jar
 
   # NeoForge module (Kotlin implementation; -Pmc switches 1.21.1/1.21.11/26.2)
   # NOTE: 26.2 excluded — neogradle 7.1.38 has no Gradle 9 release yet.
