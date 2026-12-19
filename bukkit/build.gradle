@@ -48,3 +48,7 @@ jar {
     }
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
+
+processResources {
+    filesMatching('plugin.yml') { expand(version: project.version) }
+}

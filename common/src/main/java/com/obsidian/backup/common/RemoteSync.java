@@ -1,120 +1,151 @@
 package com.obsidian.backup.common;
 
+import com.obsidian.backup.common.engine.ObjectStore;
+
 import java.io.*;
-import java.net.ServerSocket;
-import java.net.Socket;
 import java.nio.file.*;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 
 /**
- * Peer-to-peer snapshot transfer (Java implementation mirroring the Rust
- * sidecar's remote_sync). Either peer can be the active sender — the one with
- * a public IP calls {@link #serve(int)}, the other {@link #push} / {@link #pull}.
+ * One read-only session over authenticated SSH stdio. No listener or remote paths.
+ * For each signed manifest the receiver replies with one flag per distinct hash,
+ * in manifest order. No arbitrary object lookup, per-chunk round trips or archive.
  */
 public final class RemoteSync {
+    private static final int MAGIC = 0x4f425301; // OBS v1
+    private static final int MAX_MANIFEST = 128 * 1024 * 1024;
+    private static final int MAX_SNAPSHOTS = 100_000;
 
-    private final EmbeddedBackupEngine engine;
-    private final String token;
+    private RemoteSync() {}
 
-    public RemoteSync(EmbeddedBackupEngine engine, String token) {
-        this.engine = engine;
-        this.token = token == null ? "obsidian-default-token" : token;
-    }
+    public record Result(int snapshots, long chunks, long bytes) {}
 
-    /** Push a snapshot to a remote peer. */
-    public void push(String snapshotId, String host, int port) throws IOException {
-        try (Socket sock = new Socket(host, port);
-             DataOutputStream out = new DataOutputStream(sock.getOutputStream());
-             DataInputStream in = new DataInputStream(sock.getInputStream())) {
-            write(out, "push:" + snapshotId);
-            if (!"ok".equals(read(in))) throw new IOException("Peer rejected push");
-            engine.exportSnapshot(snapshotId, Path.of(System.getProperty("java.io.tmpdir"), "obsidian-export"));
-            sendFiles(sock, snapshotId);
-        }
-    }
-
-    /** Pull a snapshot from a remote peer. */
-    public void pull(String snapshotId, String host, int port) throws IOException {
-        try (Socket sock = new Socket(host, port);
-             DataOutputStream out = new DataOutputStream(sock.getOutputStream());
-             DataInputStream in = new DataInputStream(sock.getInputStream())) {
-            write(out, "pull:" + snapshotId);
-            if (!"ok".equals(read(in))) throw new IOException("Peer rejected pull");
-            receiveFiles(sock);
-        }
-    }
-
-    /** Listen (public-IP peer) and answer push/pull requests. */
-    public void serve(int port) throws IOException {
-        try (ServerSocket server = new ServerSocket(port)) {
-            while (true) {
-                try (Socket sock = server.accept()) {
-                    handle(sock);
-                } catch (IOException ignored) {}
+    public static Result pull(Path destination, String host, String selection) throws IOException, InterruptedException {
+        if (!host.matches("[a-zA-Z0-9_][a-zA-Z0-9_@.-]*")) throw new IOException("Use an SSH host alias");
+        Process ssh = new ProcessBuilder("ssh", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
+            "-oConnectTimeout=15", "-oServerAliveInterval=30", "-oServerAliveCountMax=3",
+            host, "obsidian-pull").redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        try {
+            Result result;
+            try (var in = ssh.getInputStream(); var out = ssh.getOutputStream()) {
+                result = receive(destination, selection, in, out);
             }
+            if (ssh.waitFor() != 0) throw new IOException("SSH transfer failed");
+            return result;
+        } finally {
+            ssh.destroyForcibly();
         }
     }
 
-    private void handle(Socket sock) {
-        try (DataOutputStream out = new DataOutputStream(sock.getOutputStream());
-             DataInputStream in = new DataInputStream(sock.getInputStream())) {
-            String req = read(in);
-            write(out, "ok");
-            if (req.startsWith("push:")) {
-                receiveFiles(sock);
-            } else if (req.startsWith("pull:")) {
-                String sid = req.substring(5);
-                engine.exportSnapshot(sid, Path.of(System.getProperty("java.io.tmpdir"), "obsidian-export"));
-                sendFiles(sock, sid);
+    /** Only run as an SSH forced command with a fixed repository root. */
+    static void serve(Path root, InputStream input, OutputStream output) throws IOException {
+        var in = new DataInputStream(new BufferedInputStream(input));
+        var out = new DataOutputStream(new BufferedOutputStream(output));
+        if (in.readInt() != MAGIC) throw new IOException("Incompatible pull protocol");
+        String selection = in.readUTF();
+        var source = EmbeddedBackupEngine.reader(root);
+        var ids = select(source, selection);
+        out.writeInt(MAGIC);
+        writeBlock(out, Files.readAllBytes(root.resolve(".obsidian/keys/sign.pub")));
+        out.writeInt(ids.size());
+        for (String id : ids) {
+            Path path = root.resolve(".obsidian/snapshots/" + id + ".json");
+            if (Files.size(path) > MAX_MANIFEST) throw new IOException("Manifest too large: " + id);
+            byte[] data = Files.readAllBytes(path);
+            String signature = source.signature(id);
+            var hashes = source.decode(id, data, signature).hashes();
+            out.writeUTF(id);
+            out.writeUTF(signature);
+            writeBlock(out, data);
+            out.flush();
+            byte[] requested = new byte[hashes.size()];
+            in.readFully(requested);
+            int i = 0;
+            for (String hash : hashes) {
+                if (requested[i++] == 1) writeBlock(out, source.objects().get(hash));
             }
-        } catch (IOException ignored) {}
-    }
-
-    // ---- wire helpers (length-prefixed files) ----
-
-    private void sendFiles(Socket sock, String snapshotId) throws IOException {
-        Path export = Path.of(System.getProperty("java.io.tmpdir"), "obsidian-export");
-        DataOutputStream out = new DataOutputStream(sock.getOutputStream());
-        List<Path> files = Files.walk(export).filter(Files::isRegularFile).toList();
-        write(out, String.valueOf(files.size()));
-        for (Path f : files) {
-            String rel = export.relativize(f).toString().replace('\\', '/');
-            byte[] data = Files.readAllBytes(f);
-            write(out, rel + ":" + data.length);
-            out.write(data);
+            out.flush();
         }
         out.flush();
     }
 
-    private void receiveFiles(Socket sock) throws IOException {
-        DataInputStream in = new DataInputStream(sock.getInputStream());
-        int count = Integer.parseInt(read(in));
-        Path dest = Path.of(".obsidian/received");
-        Files.createDirectories(dest);
-        for (int i = 0; i < count; i++) {
-            String header = read(in);
-            int sep = header.lastIndexOf(':');
-            String rel = header.substring(0, sep);
-            int len = Integer.parseInt(header.substring(sep + 1));
-            byte[] data = new byte[len];
-            in.readFully(data);
-            Path target = dest.resolve(rel).normalize();
-            Files.createDirectories(target.getParent());
-            Files.write(target, data);
+    static List<String> select(EmbeddedBackupEngine engine, String selection) throws IOException {
+        if (!selection.equals("all") && !selection.equals("latest")) {
+            EmbeddedBackupEngine.checkId(selection);
+            return List.of(selection);
+        }
+        List<String> ids = engine.snapshotIds();
+        if (ids.isEmpty()) throw new IOException("No snapshots");
+        return selection.equals("all") ? ids : List.of(ids.get(0));
+    }
+
+    static Result receive(Path root, String selection, InputStream input, OutputStream output) throws IOException {
+        var in = new DataInputStream(new BufferedInputStream(input));
+        var out = new DataOutputStream(new BufferedOutputStream(output));
+        try (var ignored = new RepositoryLock(root)) {
+            out.writeInt(MAGIC);
+            out.writeUTF(selection);
+            out.flush();
+            if (in.readInt() != MAGIC) throw new IOException("Incompatible pull protocol");
+            byte[] pub = readBlock(in, 512);
+            int count = in.readInt();
+            if (count < 1 || count > MAX_SNAPSHOTS || (!selection.equals("all") && count != 1)) {
+                throw new IOException("Invalid snapshot count");
+            }
+            // First use is authenticated by the SSH host key. Pin this world's signing
+            // key too, so an incorrect host alias cannot mix two repositories.
+            Path keys = Files.createDirectories(root.resolve(".obsidian/keys"));
+            if (Files.exists(keys.resolve("sign.key"))) throw new IOException("Cannot pull into a signing repository");
+            Path pinned = keys.resolve("sign.pub");
+            if (!Files.exists(pinned)) {
+                SnapshotSigner.verifier(pub);
+                ObjectStore.atomicWrite(pinned, pub);
+            }
+            if (!Arrays.equals(pub, Files.readAllBytes(pinned))) throw new IOException("Snapshot public key changed");
+            Files.createDirectories(root.resolve(".obsidian/objects"));
+            Files.createDirectories(root.resolve(".obsidian/snapshots"));
+            var replica = EmbeddedBackupEngine.reader(root);
+            long bytes = 0, chunks = 0;
+            Set<String> verified = new HashSet<>();
+            for (int i = 0; i < count; i++) {
+                String id = in.readUTF();
+                if (!selection.equals("latest") && !selection.equals("all") && !selection.equals(id)) {
+                    throw new IOException("Unexpected snapshot ID");
+                }
+                String signature = in.readUTF();
+                byte[] data = readBlock(in, MAX_MANIFEST);
+                var hashes = replica.decode(id, data, signature).hashes();
+                List<String> missing = new ArrayList<>();
+                for (String hash : hashes) {
+                    boolean need = verified.add(hash) && !replica.objects().healthy(hash);
+                    out.writeBoolean(need);
+                    if (need) missing.add(hash);
+                }
+                out.flush();
+                for (String hash : missing) {
+                    byte[] chunk = readBlock(in, ObjectStore.MAX_CHUNK);
+                    replica.objects().put(hash, chunk);
+                    bytes += chunk.length;
+                    chunks++;
+                }
+                replica.publish(id, data, signature);
+            }
+            return new Result(count, chunks, bytes);
+        } catch (EOFException e) {
+            throw new IOException("Transfer interrupted. Check SSH and the source snapshot, then retry", e);
         }
     }
 
-    private static void write(DataOutputStream out, String s) throws IOException {
-        out.writeInt(s.length());
-        out.writeBytes(s);
-        out.flush();
+    private static void writeBlock(DataOutputStream out, byte[] data) throws IOException {
+        out.writeInt(data.length);
+        out.write(data);
     }
 
-    private static String read(DataInputStream in) throws IOException {
-        int len = in.readInt();
-        byte[] b = new byte[len];
-        in.readFully(b);
-        return new String(b);
+    private static byte[] readBlock(DataInputStream in, int limit) throws IOException {
+        int length = in.readInt();
+        if (length < 1 || length > limit) throw new IOException("Invalid block length: " + length);
+        byte[] data = new byte[length];
+        in.readFully(data);
+        return data;
     }
 }

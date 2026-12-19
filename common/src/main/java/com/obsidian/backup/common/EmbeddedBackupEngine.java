@@ -2,36 +2,30 @@ package com.obsidian.backup.common;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.reflect.TypeToken;
+import com.google.gson.JsonParseException;
 import com.obsidian.backup.common.engine.ChunkEngine;
 import com.obsidian.backup.common.engine.ObjectStore;
 
 import java.io.IOException;
-import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/**
- * In-mod backup engine (pure Java, no external process) — full implementation
- * mirroring the Rust sidecar:
- *
- *   - FastCDC content-defined chunking (ChunkEngine)
- *   - CAS object store with chunk-level dedup (ObjectStore)
- *   - snapshot manifests mapping file → ordered chunk list
- *   - full command surface: backup / restore / verify / diff / browse / top /
- *     pin / clone / rollback / forecast / export / import / prune
- */
+/** In-process backup engine shared by Minecraft loaders and the standalone CLI. */
 public class EmbeddedBackupEngine {
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final List<String> EXCLUDES = List.of(
-        "session.lock", "logs", "cache", "libraries", ".obsidian"
+        "session.lock", "logs", "cache", "libraries", ".obsidian", ".git"
     );
 
     private final Path serverRoot;
-    private final Path objectsDir;
+    private final Path storageRoot;
+    private final List<String> excludes;
     private final Path snapshotDir;
     private final ChunkEngine chunkEngine;
     private final ObjectStore objectStore;
@@ -45,12 +39,44 @@ public class EmbeddedBackupEngine {
 
     /** @param enableSigning if true, snapshot manifests are Ed25519-signed. */
     public EmbeddedBackupEngine(Path serverRoot, boolean enableSigning) throws IOException {
-        this.serverRoot = serverRoot;
-        this.objectsDir = serverRoot.resolve(".obsidian/objects");
-        this.snapshotDir = serverRoot.resolve(".obsidian/snapshots");
+        this(serverRoot, serverRoot, List.of(), enableSigning ? signingKey(serverRoot) : null);
+    }
+
+    private static SnapshotSigner signingKey(Path root) throws IOException {
+        try (var ignored = new RepositoryLock(root)) {
+            return SnapshotSigner.loadOrCreate(root);
+        }
+    }
+
+    public static EmbeddedBackupEngine open(Path serverRoot, ObsidianConfig config) {
+        try {
+            Path root = serverRoot.toRealPath();
+            Path storage = Files.createDirectories(root.resolve(config.storageRoot())).toRealPath();
+            return new EmbeddedBackupEngine(root, storage, config.excludes(), signingKey(storage));
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException("Cannot open Obsidian backup repository", e);
+        }
+    }
+
+    static EmbeddedBackupEngine reader(Path root) throws IOException {
+        if (!Files.isDirectory(root.resolve(".obsidian/objects")) ||
+            !Files.isDirectory(root.resolve(".obsidian/snapshots"))) {
+            throw new IOException("Missing backup repository: " + root);
+        }
+        byte[] pub = Files.readAllBytes(root.resolve(".obsidian/keys/sign.pub"));
+        return new EmbeddedBackupEngine(root, root, List.of(), SnapshotSigner.verifier(pub));
+    }
+
+    private EmbeddedBackupEngine(Path serverRoot, Path storageRoot, List<String> excludes,
+                                 SnapshotSigner signer) throws IOException {
+        this.serverRoot = serverRoot.toRealPath();
+        this.storageRoot = storageRoot.toRealPath();
+        this.snapshotDir = this.storageRoot.resolve(".obsidian/snapshots");
+        this.excludes = new ArrayList<>(EXCLUDES);
+        this.excludes.addAll(excludes);
         this.chunkEngine = new ChunkEngine();
-        this.objectStore = new ObjectStore(serverRoot);
-        this.signer = enableSigning ? SnapshotSigner.loadOrCreate(serverRoot) : null;
+        this.objectStore = new ObjectStore(storageRoot);
+        this.signer = signer;
         Files.createDirectories(snapshotDir);
     }
 
@@ -60,11 +86,18 @@ public class EmbeddedBackupEngine {
         public String id;
         public String timestamp;
         public String tag;
+        public boolean automatic;
         public long fileCount;
         public long bytes;
         public long chunksTotal;
         public long chunksDeduped;
-        public Map<String, List<String>> files = new LinkedHashMap<>(); // path -> chunk hashes
+        public Map<String, List<String>> files = new LinkedHashMap<>();
+
+        Set<String> hashes() {
+            Set<String> result = new LinkedHashSet<>();
+            files.values().forEach(result::addAll);
+            return result;
+        }
     }
 
     public static final class BackupResult {
@@ -99,90 +132,119 @@ public class EmbeddedBackupEngine {
     // ---- backup ----
 
     public BackupResult backup(String tag, boolean incremental) throws IOException {
-        if (!running.compareAndSet(false, true)) {
-            throw new IllegalStateException("A backup is already in progress");
-        }
+        // Both variants have complete manifests. CAS sharing is always safe, even for --full.
+        return runBackup(tag, false);
+    }
+
+    BackupResult automaticBackup() throws IOException {
+        return runBackup("auto", true);
+    }
+
+    private BackupResult runBackup(String tag, boolean automatic) throws IOException {
+        if (!running.compareAndSet(false, true)) throw new IllegalStateException("Backup already running");
         cancelled.set(false);
-        try {
-            return doBackup(tag, incremental);
+        try (var ignored = new RepositoryLock(storageRoot)) {
+            Manifest m = new Manifest();
+            long millis = System.currentTimeMillis();
+            while (Files.exists(snapshotDir.resolve("snap_" + millis + ".json"))) millis++;
+            m.id = "snap_" + millis;
+            m.timestamp = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
+            m.tag = tag == null ? "" : tag;
+            m.automatic = automatic;
+            Set<String> checked = new HashSet<>();
+            var buffer = chunkEngine.newBuffer();
+            Files.walkFileTree(serverRoot, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
+                    checkCancelled();
+                    if (!dir.equals(serverRoot) && isExcluded(rel(dir))) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                    checkCancelled();
+                    if (!attrs.isRegularFile() || isExcluded(rel(file))) return FileVisitResult.CONTINUE;
+                    String path = rel(file);
+                    checkPath(path);
+                    List<String> hashes = new ArrayList<>();
+                    try (var in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+                        chunkEngine.chunkStream(in, buffer, chunk -> {
+                            checkCancelled();
+                            m.bytes += chunk.size;
+                            m.chunksTotal++;
+                            hashes.add(chunk.hash);
+                            if (!checked.add(chunk.hash) || objectStore.healthy(chunk.hash)) m.chunksDeduped++;
+                            else objectStore.put(chunk.hash, chunk.data);
+                        });
+                    }
+                    m.files.put(path, hashes);
+                    m.fileCount++;
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+            checkCancelled();
+            if (m.files.isEmpty()) throw new IOException("No files to back up");
+            byte[] bytes = GSON.toJson(m).getBytes(StandardCharsets.UTF_8);
+            String signature = signer == null ? null : signer.sign(bytes);
+            checkCancelled();
+            publish(m.id, bytes, signature);
+            return new BackupResult(m.id, (int) m.fileCount, m.chunksTotal, m.chunksDeduped, m.bytes);
         } finally {
             running.set(false);
         }
     }
 
-    private BackupResult doBackup(String tag, boolean incremental) throws IOException {
-        String snapshotId = "snap_" + System.currentTimeMillis();
-        Manifest previous = incremental ? loadLatestManifest() : null;
-        Manifest manifest = new Manifest();
-        manifest.id = snapshotId;
-        manifest.timestamp = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'").format(new Date());
-        manifest.tag = tag == null ? "" : tag;
-
-        final long[] chunksTotal = {0}, chunksDeduped = {0}, bytes = {0};
-
-        Files.walkFileTree(serverRoot, new SimpleFileVisitor<>() {
-            @Override
-            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                String rel = rel(dir);
-                if (!rel.isEmpty() && isExcluded(rel)) return FileVisitResult.SKIP_SUBTREE;
-                return FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                if (cancelled.get()) return FileVisitResult.TERMINATE;
-                String rel = rel(file);
-                if (isExcluded(rel)) return FileVisitResult.CONTINUE;
-                manifest.fileCount++;
-                bytes[0] += attrs.size();
-
-                List<String> fileHashes = new ArrayList<>();
-                chunkEngine.chunkStream(Files.newInputStream(file), chunk -> {
-                    chunksTotal[0]++;
-                    fileHashes.add(chunk.hash);
-                    if (objectStore.contains(chunk.hash)) {
-                        chunksDeduped[0]++;
-                    } else {
-                        objectStore.put(chunk.hash, chunk.data);
-                    }
-                    objectStore.incrementRef(chunk.hash);
-                });
-                manifest.files.put(rel, fileHashes);
-
-                // Incremental: drop unchanged files from the manifest (they're deduped anyway).
-                if (previous != null && previous.files.containsKey(rel)
-                        && previous.files.get(rel).equals(fileHashes)) {
-                    // identical — already fully deduped, keep manifest entry but note no new chunks
-                }
-                return FileVisitResult.CONTINUE;
-            }
-        });
-
-        manifest.chunksTotal = chunksTotal[0];
-        manifest.chunksDeduped = chunksDeduped[0];
-        manifest.bytes = bytes[0];
-        writeManifest(manifest);
-        if (signer != null) {
-            String sig = signer.sign(GSON.toJson(manifest).getBytes());
-            Files.write(snapshotDir.resolve(snapshotId + ".sig"), sig.getBytes());
-        }
-        return new BackupResult(snapshotId, (int) manifest.fileCount, chunksTotal[0], chunksDeduped[0], bytes[0]);
+    private void checkCancelled() throws IOException {
+        if (cancelled.get() || Thread.currentThread().isInterrupted()) throw new IOException("Backup cancelled");
     }
 
     // ---- restore ----
 
     public void restore(String snapshotId) throws IOException {
-        Manifest m = loadManifest(snapshotId);
-        if (m == null) throw new IOException("Snapshot not found: " + snapshotId);
-        verifySignature(snapshotId);
-        for (Map.Entry<String, List<String>> e : m.files.entrySet()) {
-            Path target = serverRoot.resolve(e.getKey()).normalize();
-            if (!target.startsWith(serverRoot)) throw new IOException("Unsafe path: " + e.getKey());
+        extract(snapshotId, serverRoot, null, true);
+    }
+
+    /** Stage a restore outside live files. Never merge into an existing directory. */
+    public Path restoreTo(String id, Path destination, String file) throws IOException {
+        Path target = destination.toAbsolutePath().normalize();
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Destination exists: " + target);
+        Files.createDirectories(target.getParent());
+        Path staging = Files.createTempDirectory(target.getParent(), ".restoring-");
+        try {
+            extract(id, staging, file, false);
+            return Files.move(staging, target);
+        } catch (IOException e) {
+            throw new IOException("Incomplete restore in " + staging + ": " + e.getMessage(), e);
+        }
+    }
+
+    public Path stageRestore(String id, String file) throws IOException {
+        checkId(id);
+        return restoreTo(id, storageRoot.resolve(".obsidian/restores").resolve(id + "-" + System.currentTimeMillis()), file);
+    }
+
+    private void extract(String id, Path base, String file, boolean overwrite) throws IOException {
+        Manifest m = loadManifest(id);
+        if (file != null && !m.files.containsKey(file)) throw new IOException("Unknown file: " + file);
+        for (var entry : m.files.entrySet()) {
+            if (file != null && !entry.getKey().equals(file)) continue;
+            Path target = base.resolve(entry.getKey());
+            for (Path p = target; !p.equals(base); p = p.getParent()) {
+                if (Files.isSymbolicLink(p)) throw new IOException("Symlink in restore path: " + p);
+            }
             Files.createDirectories(target.getParent());
-            try (OutputStream out = Files.newOutputStream(target)) {
-                for (String hash : e.getValue()) {
-                    out.write(objectStore.get(hash));
+            Path tmp = Files.createTempFile(target.getParent(), ".extract-", ".tmp");
+            try {
+                try (var out = Files.newOutputStream(tmp)) {
+                    for (String hash : entry.getValue()) out.write(objectStore.get(hash));
                 }
+                if (overwrite) Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                else Files.move(tmp, target);
+            } finally {
+                Files.deleteIfExists(tmp);
             }
         }
     }
@@ -191,13 +253,11 @@ public class EmbeddedBackupEngine {
 
     public VerifyResult verify() throws IOException {
         Set<String> hashes = new HashSet<>();
-        for (Manifest m : loadAllManifests()) {
-            m.files.values().forEach(hashes::addAll);
-        }
+        for (String id : snapshotIds()) hashes.addAll(loadManifest(id).hashes());
         int checked = 0, healthy = 0, corrupted = 0;
         for (String hash : hashes) {
             checked++;
-            if (objectStore.contains(hash) && hash.equals(ChunkEngine.hashOf(objectStore.get(hash)))) healthy++;
+            if (objectStore.healthy(hash)) healthy++;
             else corrupted++;
         }
         return new VerifyResult(checked, healthy, corrupted);
@@ -207,7 +267,6 @@ public class EmbeddedBackupEngine {
 
     public DiffResult diff(String idA, String idB) throws IOException {
         Manifest a = loadManifest(idA), b = loadManifest(idB);
-        if (a == null || b == null) throw new IOException("Snapshot not found");
         DiffResult r = new DiffResult();
         for (String f : b.files.keySet()) {
             if (!a.files.containsKey(f)) r.added.add(f);
@@ -223,7 +282,6 @@ public class EmbeddedBackupEngine {
 
     public List<String> browse(String snapshotId, String prefix) throws IOException {
         Manifest m = loadManifest(snapshotId);
-        if (m == null) return Collections.emptyList();
         List<String> r = new ArrayList<>();
         for (String f : m.files.keySet()) {
             if (prefix == null || f.startsWith(prefix)) r.add(f);
@@ -249,25 +307,20 @@ public class EmbeddedBackupEngine {
     // ---- pin / clone / rollback / forecast / prune ----
 
     public void pin(String snapshotId, int days) throws IOException {
-        Path pin = snapshotDir.resolve(snapshotId + ".pin");
-        Files.writeString(pin, "days=" + days + "\nat=" + System.currentTimeMillis() + "\n");
+        try (var ignored = new RepositoryLock(storageRoot)) {
+            loadManifest(snapshotId);
+            if (days <= 0) throw new IOException("Pin duration must be positive");
+            String content = "days=" + days + "\nat=" + System.currentTimeMillis() + "\n";
+            ObjectStore.atomicWrite(snapshotDir.resolve(snapshotId + ".pin"), content.getBytes(StandardCharsets.UTF_8));
+        }
     }
 
     public void clone(String snapshotId, String newName) throws IOException {
         if (newName.isEmpty() || newName.contains("..") || newName.contains("/") || newName.contains("\\")) {
             throw new IOException("Invalid world name: " + newName);
         }
-        Path target = serverRoot.resolve(newName);
-        if (Files.exists(target)) throw new IOException("World already exists: " + newName);
-        Manifest m = loadManifest(snapshotId);
-        if (m == null) throw new IOException("Snapshot not found");
-        for (Map.Entry<String, List<String>> e : m.files.entrySet()) {
-            Path t = target.resolve(e.getKey()).normalize();
-            Files.createDirectories(t.getParent());
-            try (OutputStream out = Files.newOutputStream(t)) {
-                for (String h : e.getValue()) out.write(objectStore.get(h));
-            }
-        }
+        checkPath(newName);
+        restoreTo(snapshotId, serverRoot.resolve(newName), null);
     }
 
     public void rollback(String snapshotId) throws IOException {
@@ -275,26 +328,58 @@ public class EmbeddedBackupEngine {
     }
 
     public List<Manifest> listSnapshots() throws IOException {
-        List<Manifest> r = loadAllManifests();
-        r.sort(Comparator.comparing(m -> m.timestamp, Comparator.reverseOrder()));
-        return r;
+        List<Manifest> result = new ArrayList<>();
+        for (String id : snapshotIds()) result.add(loadManifest(id));
+        return result;
     }
 
     public int prune(int keep) throws IOException {
-        List<Manifest> snaps = listSnapshots();
-        int removed = 0;
-        for (int i = keep; i < snaps.size(); i++) {
-            if (Files.exists(snapshotDir.resolve(snaps.get(i).id + ".pin"))) continue; // pinned
-            Files.deleteIfExists(snapshotDir.resolve(snaps.get(i).id + ".json"));
-            removed++;
+        return prune(keep, false);
+    }
+
+    int prune(int keep, boolean automaticOnly) throws IOException {
+        if (keep < 1) throw new IllegalArgumentException("Keep at least one snapshot");
+        try (var ignored = new RepositoryLock(storageRoot)) {
+            Set<String> live = new HashSet<>();
+            List<String> discard = new ArrayList<>();
+            // Fail closed: unreadable manifests must never lead to deleting referenced objects.
+            List<String> ids = snapshotIds();
+            if (ids.isEmpty()) return 0;
+            int retained = 0;
+            for (String id : ids) {
+                Manifest m = loadManifest(id);
+                if (!automaticOnly || m.automatic) {
+                    if (retained >= keep && !pinned(id)) {
+                        discard.add(id);
+                        continue;
+                    }
+                    retained++;
+                }
+                live.addAll(m.hashes());
+            }
+            for (String id : discard) {
+                Files.delete(snapshotDir.resolve(id + ".json"));
+                Files.deleteIfExists(snapshotDir.resolve(id + ".sig"));
+                Files.deleteIfExists(snapshotDir.resolve(id + ".pin"));
+            }
+            objectStore.gc(live);
+            return discard.size();
         }
-        objectStore.gc();
-        return removed;
+    }
+
+    private boolean pinned(String id) throws IOException {
+        Path path = snapshotDir.resolve(id + ".pin");
+        if (!Files.exists(path)) return false;
+        Properties pin = new Properties();
+        try (var reader = Files.newBufferedReader(path)) {
+            pin.load(reader);
+        }
+        Instant start = Instant.ofEpochMilli(Long.parseLong(pin.getProperty("at")));
+        return start.plus(Integer.parseInt(pin.getProperty("days")), ChronoUnit.DAYS).isAfter(Instant.now());
     }
 
     public void exportSnapshot(String snapshotId, Path out) throws IOException {
         Manifest m = loadManifest(snapshotId);
-        if (m == null) throw new IOException("Snapshot not found");
         // Serialize manifest + referenced chunks into a single archive directory.
         Files.createDirectories(out);
         Files.write(out.resolve("manifest.json"), GSON.toJson(m).getBytes());
@@ -303,7 +388,7 @@ public class EmbeddedBackupEngine {
         for (List<String> hashes : m.files.values()) {
             for (String h : hashes) {
                 if (!Files.exists(chunksDir.resolve(h))) {
-                    Files.copy(objectsDir.resolve(h), chunksDir.resolve(h));
+                    Files.write(chunksDir.resolve(h), objectStore.get(h), StandardOpenOption.CREATE_NEW);
                 }
             }
         }
@@ -339,51 +424,100 @@ public class EmbeddedBackupEngine {
     private String rel(Path p) { return serverRoot.relativize(p).toString().replace('\\', '/'); }
 
     private boolean isExcluded(String rel) {
-        for (String e : EXCLUDES) {
+        if (rel.endsWith("/session.lock") || rel.endsWith("/.obsidian")) return true;
+        for (String e : excludes) {
             if (rel.equals(e) || rel.startsWith(e + "/")) return true;
         }
         return false;
     }
 
     private Manifest loadLatestManifest() throws IOException {
-        List<Manifest> all = loadAllManifests();
-        if (all.isEmpty()) return null;
-        all.sort(Comparator.comparing(m -> m.timestamp, Comparator.reverseOrder()));
-        return all.get(0);
+        List<String> ids = snapshotIds();
+        return ids.isEmpty() ? null : loadManifest(ids.get(0));
     }
 
-    private Manifest loadManifest(String snapshotId) throws IOException {
-        Path p = snapshotDir.resolve(snapshotId + ".json");
-        if (!Files.exists(p)) return null;
-        return GSON.fromJson(Files.readString(p), Manifest.class);
+    static void checkId(String id) throws IOException {
+        if (id == null || !id.matches("snap_[0-9]{13}")) throw new IOException("Invalid snapshot ID");
     }
 
-    private List<Manifest> loadAllManifests() throws IOException {
-        List<Manifest> r = new ArrayList<>();
-        if (!Files.exists(snapshotDir)) return r;
-        try (DirectoryStream<Path> ds = Files.newDirectoryStream(snapshotDir, "*.json")) {
-            for (Path p : ds) {
-                try {
-                    r.add(GSON.fromJson(Files.readString(p), Manifest.class));
-                } catch (Exception ignored) {}
+    private static void checkPath(String path) throws IOException {
+        if (path == null || path.isEmpty() || path.contains("\\") || path.contains(":") || path.contains("\0")) {
+            throw new IOException("Unsafe path: " + path);
+        }
+        for (String part : path.split("/", -1)) {
+            if (part.isEmpty() || part.equals(".") || part.equals("..") || part.equalsIgnoreCase(".obsidian")) {
+                throw new IOException("Unsafe path: " + path);
             }
         }
-        return r;
     }
 
-    private void writeManifest(Manifest m) throws IOException {
-        Files.write(snapshotDir.resolve(m.id + ".json"), GSON.toJson(m).getBytes());
+    public String recentSnapshots() throws IOException {
+        var ids = snapshotIds();
+        if (ids.isEmpty()) return "暂无快照";
+        StringBuilder text = new StringBuilder("最近快照");
+        for (String id : ids.subList(0, Math.min(10, ids.size()))) {
+            Manifest m = loadManifest(id);
+            text.append("\n").append(id).append("  ").append(m.timestamp).append("  ").append(m.tag);
+        }
+        return text.toString();
     }
 
-    private void verifySignature(String snapshotId) throws IOException {
-        if (signer == null) return;
-        Path sigFile = snapshotDir.resolve(snapshotId + ".sig");
-        Path manifestFile = snapshotDir.resolve(snapshotId + ".json");
-        if (!Files.exists(sigFile)) return; // unsigned snapshot
-        String sig = Files.readString(sigFile);
-        byte[] data = Files.readAllBytes(manifestFile);
-        if (!signer.verify(data, sig)) {
-            throw new IOException("Snapshot " + snapshotId + " signature verification FAILED");
+    public List<String> snapshotIds() throws IOException {
+        List<String> ids = new ArrayList<>();
+        try (var ds = Files.newDirectoryStream(snapshotDir, "*.json")) {
+            for (Path p : ds) {
+                String name = p.getFileName().toString();
+                String id = name.substring(0, name.length() - 5);
+                checkId(id);
+                ids.add(id);
+            }
+        }
+        ids.sort(Comparator.reverseOrder());
+        return ids;
+    }
+
+    public Manifest loadManifest(String id) throws IOException {
+        checkId(id);
+        byte[] data = Files.readAllBytes(snapshotDir.resolve(id + ".json"));
+        return decode(id, data, signer == null ? null : signature(id));
+    }
+
+    String signature(String id) throws IOException {
+        checkId(id);
+        return Files.readString(snapshotDir.resolve(id + ".sig"));
+    }
+
+    Manifest decode(String id, byte[] data, String signature) throws IOException {
+        checkId(id);
+        if (signer != null && !signer.verify(data, signature)) throw new IOException("Invalid signature: " + id);
+        try {
+            Manifest m = GSON.fromJson(new String(data, StandardCharsets.UTF_8), Manifest.class);
+            if (m == null || !id.equals(m.id) || m.files == null || m.fileCount != m.files.size()) {
+                throw new IOException("Invalid manifest: " + id);
+            }
+            for (var entry : m.files.entrySet()) {
+                checkPath(entry.getKey());
+                if (entry.getValue() == null) throw new IOException("Missing chunks");
+                for (String h : entry.getValue()) ObjectStore.checkHash(h);
+            }
+            return m;
+        } catch (JsonParseException e) {
+            throw new IOException("Invalid manifest: " + id, e);
         }
     }
+
+    // The JSON file is the commit marker, published last under the writer lock.
+    void publish(String id, byte[] data, String signature) throws IOException {
+        checkId(id);
+        Path json = snapshotDir.resolve(id + ".json");
+        if (Files.exists(json)) {
+            if (!Arrays.equals(data, Files.readAllBytes(json))) throw new IOException("Snapshot ID collision: " + id);
+            loadManifest(id);
+            return;
+        }
+        if (signature != null) ObjectStore.atomicWrite(snapshotDir.resolve(id + ".sig"), signature.getBytes(StandardCharsets.US_ASCII));
+        ObjectStore.atomicWrite(json, data);
+    }
+
+    ObjectStore objects() { return objectStore; }
 }

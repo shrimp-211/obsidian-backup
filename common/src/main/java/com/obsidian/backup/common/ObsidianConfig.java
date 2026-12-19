@@ -1,7 +1,9 @@
 package com.obsidian.backup.common;
 
 import java.io.IOException;
-import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Arrays;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -37,10 +39,25 @@ public class ObsidianConfig {
     private final Engine engine;
     private final long autoBackupIntervalMinutes;
     private final int autoBackupKeep;
+    private final Path storageRoot;
+    private final List<String> excludes;
 
     public ObsidianConfig(String sidecarSocketPath, String authToken, long connectTimeoutMs,
                           boolean enableBossBar, boolean enableChatOutput, String permissionsBase,
                           Engine engine, long autoBackupIntervalMinutes, int autoBackupKeep) {
+        this(sidecarSocketPath, authToken, connectTimeoutMs, enableBossBar, enableChatOutput,
+            permissionsBase, engine, autoBackupIntervalMinutes, autoBackupKeep, Path.of("."), List.of());
+    }
+
+    private ObsidianConfig(String sidecarSocketPath, String authToken, long connectTimeoutMs,
+                           boolean enableBossBar, boolean enableChatOutput, String permissionsBase,
+                           Engine engine, long autoBackupIntervalMinutes, int autoBackupKeep,
+                           Path storageRoot, List<String> excludes) {
+        if (autoBackupIntervalMinutes < 0 || autoBackupKeep < 0) {
+            throw new IllegalArgumentException("Backup interval and retention cannot be negative");
+        }
+        this.storageRoot = storageRoot;
+        this.excludes = excludes;
         this.sidecarSocketPath = sidecarSocketPath;
         this.authToken = authToken;
         this.connectTimeoutMs = connectTimeoutMs;
@@ -62,6 +79,9 @@ public class ObsidianConfig {
     public long autoBackupIntervalMinutes() { return autoBackupIntervalMinutes; }
     public int autoBackupKeep() { return autoBackupKeep; }
 
+    public Path storageRoot() { return storageRoot; }
+    public List<String> excludes() { return excludes; }
+
     public boolean isEmbedded() { return engine == Engine.EMBEDDED; }
 
     /** Load config from the server-root config file + system properties. */
@@ -73,10 +93,10 @@ public class ObsidianConfig {
     public static ObsidianConfig load(Path configFile) {
         Properties file = new Properties();
         if (Files.exists(configFile)) {
-            try (InputStream in = Files.newInputStream(configFile)) {
+            try (var in = Files.newBufferedReader(configFile, StandardCharsets.UTF_8)) {
                 file.load(in);
-            } catch (IOException ignored) {
-                // Fall back to defaults if the config file is unreadable.
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException("Cannot read " + configFile, e);
             }
         }
         return new ObsidianConfig(
@@ -89,7 +109,10 @@ public class ObsidianConfig {
             "sidecar".equalsIgnoreCase(prop("obsidian.engine", file, "embedded"))
                 ? Engine.SIDECAR : Engine.EMBEDDED,
             Long.parseLong(prop("obsidian.auto_backup_minutes", file, "30")),
-            Integer.parseInt(prop("obsidian.auto_backup_keep", file, "10"))
+            Integer.parseInt(prop("obsidian.auto_backup_keep", file, "10")),
+            Path.of(prop("obsidian.storage_root", file, ".")),
+            Arrays.stream(prop("obsidian.exclude", file, "").split(","))
+                .map(String::trim).filter(v -> !v.isEmpty()).toList()
         );
     }
 

@@ -8,6 +8,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HexFormat;
 
 /**
  * FastCDC content-defined chunking (Java implementation, mirroring the Rust
@@ -73,21 +74,25 @@ public final class ChunkEngine {
 
     /** Stream-chunk an input, invoking the consumer per chunk. */
     public void chunkStream(InputStream in, ChunkConsumer consumer) throws IOException {
-        byte[] buf = new byte[maxSize + 64 * 1024];
-        byte[] read = new byte[64 * 1024];
+        chunkStream(in, newBuffer(), consumer);
+    }
+
+    /** Reuse a single scan buffer across the thousands of small world files. */
+    public byte[] newBuffer() {
+        return new byte[maxSize + 64 * 1024];
+    }
+
+    public void chunkStream(InputStream in, byte[] buf, ChunkConsumer consumer) throws IOException {
+        if (buf.length < maxSize + 64 * 1024) throw new IllegalArgumentException("Chunk buffer too small");
         int fill = 0;   // valid bytes in buf
         boolean eof = false;
         long offset = 0;
 
         while (true) {
             while (fill < minSize && !eof) {
-                int n = in.read(read);
-                if (n < 0) { eof = true; }
-                else {
-                    if (fill + n > buf.length) break; // safety
-                    System.arraycopy(read, 0, buf, fill, n);
-                    fill += n;
-                }
+                int n = in.read(buf, fill, 64 * 1024);
+                if (n < 0) eof = true;
+                else fill += n;
             }
             if (fill == 0) break;
 
@@ -127,10 +132,7 @@ public final class ChunkEngine {
     public static String hashOf(byte[] data) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] d = md.digest(data);
-            StringBuilder sb = new StringBuilder();
-            for (byte b : d) sb.append(String.format("%02x", b));
-            return sb.toString();
+            return HexFormat.of().formatHex(md.digest(data));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 unavailable", e);
         }

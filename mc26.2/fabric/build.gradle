@@ -70,3 +70,11 @@ tasks.withType(JavaCompile).configureEach {
 	options.encoding = 'UTF-8'
 	options.release = 25
 }
+
+processResources {
+    inputs.property('minecraftVersion', project.mc)
+    filesMatching('fabric.mod.json') {
+        expand(version: project.version, minecraftVersion: project.mc,
+            fabricLoader: v.fabric_loader, javaVersion: v.java_version)
+    }
+}

@@ -1,5 +1,6 @@
 package com.obsidian.backup.forge;
 
+import com.obsidian.backup.common.BackupScheduler;
 import com.obsidian.backup.common.EmbeddedBackupEngine;
 import com.obsidian.backup.common.IpcClient;
 import com.obsidian.backup.common.IpcProtocol;
@@ -38,6 +39,7 @@ public class ObsidianBackupForge {
     private ObsidianConfig config;
     private IpcClient ipcClient;
     private EmbeddedBackupEngine embeddedEngine;
+    private BackupScheduler scheduler;
     private final IpcClient.Logger ipcLogger = new IpcClient.Logger() {
         @Override public void info(String msg, Object... args) { LOGGER.info(msg, args); }
         @Override public void warn(String msg, Object... args) { LOGGER.warn(msg, args); }
@@ -74,7 +76,9 @@ public class ObsidianBackupForge {
     public void onServerStarted(ServerStartedEvent event) {
         if (config.isEmbedded()) {
             LOGGER.info("[Obsidian Backup] Embedded engine — no external process");
-            embeddedEngine = new EmbeddedBackupEngine(event.getServer().getServerDirectory());
+            embeddedEngine = EmbeddedBackupEngine.open(java.nio.file.Path.of(event.getServer().getServerDirectory().toString()), config);
+            scheduler = new BackupScheduler(embeddedEngine, config,
+                () -> event.getServer().saveEverything(true, true, true), LOGGER::info);
         } else {
             LOGGER.info("[Obsidian Backup] Server started — connecting to Sidecar...");
             ipcClient.connect();
@@ -84,12 +88,14 @@ public class ObsidianBackupForge {
     @SubscribeEvent
     public void onServerStopping(ServerStoppingEvent event) {
         LOGGER.info("[Obsidian Backup] Server stopping — disconnecting...");
+        if (scheduler != null) scheduler.close();
         ipcClient.close();
     }
 
     @SubscribeEvent
     public void onServerTick(TickEvent.ServerTickEvent event) {
         if (event.phase == TickEvent.Phase.END) {
+            if (scheduler != null) scheduler.tick();
             ipcClient.pollResponses();
         }
     }
@@ -97,6 +103,18 @@ public class ObsidianBackupForge {
     private void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
         var root = literal("obsidian")
             .requires(McCompat::isOp)
+            .then(literal("list").requires(src -> config.isEmbedded()).executes(ctx -> {
+                var src = ctx.getSource();
+                new Thread(() -> {
+                    try {
+                        String recent = embeddedEngine.recentSnapshots();
+                        src.getServer().execute(() -> sendInfo(src, recent));
+                    } catch (Exception e) {
+                        src.getServer().execute(() -> sendError(src, e.getMessage()));
+                    }
+                }, "Obsidian-List").start();
+                return 1;
+            }))
             .then(literal("status")
                 .executes(ctx -> doStatus(ctx.getSource())))
             .then(literal("backup")
@@ -140,6 +158,7 @@ public class ObsidianBackupForge {
     private int doBackup(CommandSourceStack src, String tag, boolean incremental) {
         sendInfo(src, "启动备份...");
         if (config.isEmbedded()) {
+            src.getServer().saveEverything(true, true, true);
             new Thread(() -> {
                 try {
                     var result = embeddedEngine.backup(tag, incremental);
@@ -178,8 +197,8 @@ public class ObsidianBackupForge {
         if (config.isEmbedded()) {
             new Thread(() -> {
                 try {
-                    embeddedEngine.restore(sid);
-                    sendSuccess(src, "恢复完成");
+                    var path = embeddedEngine.stageRestore(sid, file);
+                    sendSuccess(src, "已恢复至 " + path + "，请停服后替换");
                 } catch (Exception e) {
                     sendError(src, "恢复失败: " + e.getMessage());
                 }

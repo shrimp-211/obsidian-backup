@@ -1,6 +1,8 @@
 package com.obsidian.backup
 
 import com.obsidian.backup.command.ObsidianCommandRoot
+import com.obsidian.backup.common.BackupScheduler
+import com.obsidian.backup.common.ObsidianConfig
 import com.obsidian.backup.common.EmbeddedBackupEngine
 import com.obsidian.backup.config.ModConfig
 import com.obsidian.backup.hook.BackupHooks
@@ -40,6 +42,7 @@ class ObsidianBackupMod(
     val config: ModConfig = ModConfig.load()
     val ipcClient: IpcClient = IpcClient(config)
     var embeddedEngine: EmbeddedBackupEngine? = null
+    private var scheduler: BackupScheduler? = null
     val chatRenderer: ChatRenderer = ChatRenderer()
     val bossBarIndicator: BossBarIndicator = BossBarIndicator()
     val hooks: BackupHooks = BackupHooks()
@@ -72,7 +75,12 @@ class ObsidianBackupMod(
     private fun onServerStarted(event: ServerStartedEvent) {
         if (config.embeddedEngine) {
             LOGGER.info("[Obsidian Backup] Embedded engine — no external process")
-            embeddedEngine = EmbeddedBackupEngine(event.server.serverDirectory)
+            val settings = ObsidianConfig.load()
+            val engine = EmbeddedBackupEngine.open(event.server.serverDirectory, settings)
+            embeddedEngine = engine
+            scheduler = BackupScheduler(engine, settings, {
+                event.server.saveEverything(true, true, true)
+            }, { LOGGER.info(it) })
         } else {
             LOGGER.info("[Obsidian Backup] Connecting to Sidecar daemon...")
             ipcClient.connect()
@@ -82,6 +90,8 @@ class ObsidianBackupMod(
 
     private fun onServerStopping(event: ServerStoppingEvent) {
         LOGGER.info("[Obsidian Backup] Server stopping — draining pending transactions...")
+        scheduler?.close()
+        scheduler = null
         ipcClient.disconnect()
     }
 
@@ -92,6 +102,7 @@ class ObsidianBackupMod(
     private fun onServerTick(event: ServerTickEvent) {
         if (event is ServerTickEvent.Pre) return
         // Process IPC responses on each tick (non-blocking poll)
+        scheduler?.tick()
         ipcClient.pollResponses()
     }
 }

@@ -1,5 +1,5 @@
 modLoader = "javafml"
-loaderVersion = "[50,)"
+loaderVersion = "[${forgeMajor},)"
 license = "MPL-2.0"
 
 [[mods]]
@@ -17,10 +17,10 @@ logoFile = "obsidian_icon.png"
 
 [[dependencies.obsidian_backup]]
 modId = "forge"
-type = "required"
-versionRange = "[50,)"
+mandatory = true
+versionRange = "[${forgeMajor},)"
 
 [[dependencies.obsidian_backup]]
 modId = "minecraft"
-type = "required"
-versionRange = "[1.21.1,1.22)"
+mandatory = true
+versionRange = "[${mcVersion}]"

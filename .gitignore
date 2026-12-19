@@ -16,10 +16,7 @@ mod-neoforge/logs/
 Thumbs.db
 
 # Obsidian runtime
-.obsidian/ipc/obsidian.sock
-.obsidian/store/
-.obsidian/rocksdb/
-.obsidian/sandbox/
+.obsidian/
 .claude/
 
 # Python

@@ -69,3 +69,11 @@ jar {
         rename { "${it}_${project.archivesBaseName}" }
     }
 }
+
+processResources {
+    inputs.property('minecraftVersion', project.mc)
+    filesMatching('fabric.mod.json') {
+        expand(version: project.version, minecraftVersion: project.mc,
+            fabricLoader: v.fabric_loader, javaVersion: v.java_version)
+    }
+}
