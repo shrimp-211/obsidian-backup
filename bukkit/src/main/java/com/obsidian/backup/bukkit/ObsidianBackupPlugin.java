@@ -41,7 +41,8 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
     @Override
     public void onEnable() {
         config = ObsidianConfig.load(getDataFolder().toPath().resolve("config.properties"));
-        ipcClient = new IpcClient(config.sidecarSocketPath(), config.authToken(), ipcLogger);
+        ipcClient = new IpcClient(config.sidecarSocketPath(), config.authToken(), ipcLogger,
+            config.connectTimeoutMs(), config.requestTimeoutMs());
 
         // Register command
         var cmd = getCommand("obsidian");
@@ -57,11 +58,7 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
             Bukkit.getScheduler().runTaskTimer(this, scheduler::tick, 20L, 20L);
             getLogger().info("[Obsidian Backup] Embedded engine — no external process");
         } else {
-            Bukkit.getScheduler().runTaskLater(this, () -> {
-                if (!ipcClient.connect()) {
-                    getLogger().warning("Failed to connect to Sidecar daemon at " + config.sidecarSocketPath());
-                }
-            }, 20L);
+            ipcClient.connectAsync();
         }
 
         // Poll IPC responses every tick
@@ -143,6 +140,7 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
                 boolean full = hasArg(args, "--full");
                 boolean cancel = hasArg(args, "--cancel");
 
+                if (!cancel) saveWorlds();
                 if (cancel && config.isEmbedded()) {
                     embeddedEngine.cancel();
                     send(sender, "&e已请求取消");
@@ -150,7 +148,6 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
                     ipcClient.sendRequest(IpcProtocol.OpCode.CANCEL, Map.of(),
                         resp -> send(sender, "ok".equals(resp.status) ? "&a已终止并回滚" : "&c终止失败"));
                 } else if (config.isEmbedded()) {
-                    saveWorlds();
                     send(sender, "&b启动" + (full ? "全量" : "增量") + "备份" +
                         (tag != null ? " (标签: " + tag + ")" : "") + "...");
                     new Thread(() -> {

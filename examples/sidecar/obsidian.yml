@@ -1,0 +1,27 @@
+# 先把占位符换成强随机值。与 Java 配置中的 obsidian.token 保持一致。
+security:
+  shared_token: "REPLACE_WITH_RANDOM_TOKEN"
+  dual_admin_confirmation: true
+  snapshot_signing:
+    enabled: true
+    private_key_secure_path: ".obsidian/keys/sidecar/sign.key"
+  immutable_locks:
+    weekly_retention_locked: true
+
+# 此列表替换 Rust 的默认规则。排除两个引擎的仓库和包含令牌的配置。
+exclusion_rules:
+  hardcoded_ignores:
+    - "**/.obsidian/**"
+    - "config/obsidian.properties"
+    - "plugins/ObsidianBackup/config.properties"
+    - "**/session.lock"
+    - "**/logs/**"
+    - "**/cache/**"
+    - "**/libraries/**"
+
+remote_sync:
+  enabled: false
+
+# 保留原世界，先在 .obsidian/sandbox 中核对恢复内容。
+sandbox_restore:
+  atomic_swap: false

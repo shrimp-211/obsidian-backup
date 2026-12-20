@@ -33,6 +33,7 @@ public class ObsidianConfig {
     private final String sidecarSocketPath;
     private final String authToken;
     private final long connectTimeoutMs;
+    private final long requestTimeoutMs;
     private final boolean enableBossBar;
     private final boolean enableChatOutput;
     private final String permissionsBase;
@@ -46,13 +47,17 @@ public class ObsidianConfig {
                           boolean enableBossBar, boolean enableChatOutput, String permissionsBase,
                           Engine engine, long autoBackupIntervalMinutes, int autoBackupKeep) {
         this(sidecarSocketPath, authToken, connectTimeoutMs, enableBossBar, enableChatOutput,
-            permissionsBase, engine, autoBackupIntervalMinutes, autoBackupKeep, Path.of("."), List.of());
+            permissionsBase, engine, autoBackupIntervalMinutes, autoBackupKeep, Path.of("."), List.of(), 1800000);
     }
 
     private ObsidianConfig(String sidecarSocketPath, String authToken, long connectTimeoutMs,
                            boolean enableBossBar, boolean enableChatOutput, String permissionsBase,
                            Engine engine, long autoBackupIntervalMinutes, int autoBackupKeep,
-                           Path storageRoot, List<String> excludes) {
+                           Path storageRoot, List<String> excludes, long requestTimeoutMs) {
+        if (connectTimeoutMs <= 0 || requestTimeoutMs <= 0) {
+            throw new IllegalArgumentException("IPC timeouts must be positive");
+        }
+        this.requestTimeoutMs = requestTimeoutMs;
         if (autoBackupIntervalMinutes < 0 || autoBackupKeep < 0) {
             throw new IllegalArgumentException("Backup interval and retention cannot be negative");
         }
@@ -72,6 +77,7 @@ public class ObsidianConfig {
     public String sidecarSocketPath() { return sidecarSocketPath; }
     public String authToken() { return authToken; }
     public long connectTimeoutMs() { return connectTimeoutMs; }
+    public long requestTimeoutMs() { return requestTimeoutMs; }
     public boolean enableBossBar() { return enableBossBar; }
     public boolean enableChatOutput() { return enableChatOutput; }
     public String permissionsBase() { return permissionsBase; }
@@ -112,7 +118,8 @@ public class ObsidianConfig {
             Integer.parseInt(prop("obsidian.auto_backup_keep", file, "10")),
             Path.of(prop("obsidian.storage_root", file, ".")),
             Arrays.stream(prop("obsidian.exclude", file, "").split(","))
-                .map(String::trim).filter(v -> !v.isEmpty()).toList()
+                .map(String::trim).filter(v -> !v.isEmpty()).toList(),
+            Long.parseLong(prop("obsidian.request_timeout", file, "1800000"))
         );
     }
 
