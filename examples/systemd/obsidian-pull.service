@@ -1,0 +1,8 @@
+[Unit]
+Description=Pull the latest signed Obsidian Backup snapshot
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/java -jar /opt/obsidian/obsidian-cli.jar pull /data/mc mc-source latest
+TimeoutStartSec=6h

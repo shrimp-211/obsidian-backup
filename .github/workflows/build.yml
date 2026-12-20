@@ -51,7 +51,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: obsidian-backup-${{ matrix.loader }}-${{ matrix.mc }}
-          path: ${{ matrix.loader }}/build/libs/*.jar
+          path: |
+            ${{ matrix.loader }}/build/libs/*.jar
+            !${{ matrix.loader }}/build/libs/*-sources.jar
 
   # Common module (version-independent)
   common:
@@ -100,6 +102,13 @@ jobs:
 
       - name: Build neoforge (${{ matrix.mc }})
         run: ./gradlew :neoforge:build -Pmc=${{ matrix.mc }} --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: obsidian-backup-neoforge-${{ matrix.mc }}
+          path: |
+            mod-neoforge/build/libs/*.jar
+            !mod-neoforge/build/libs/*-sources.jar
 
   # Minecraft 26.2 standalone build (Gradle 9 + Java 25; Fabric + Bukkit —
   # MC 26.x needs no mappings, but ForgeGradle 6 rejects Gradle 9 and

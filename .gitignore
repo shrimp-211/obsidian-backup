@@ -4,6 +4,7 @@
 **/.gradle/
 mod-neoforge/out/
 mod-neoforge/run/
+mod-neoforge/runs/
 mod-neoforge/logs/
 
 # IDE

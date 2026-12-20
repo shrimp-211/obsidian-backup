@@ -34,7 +34,7 @@
 
 ### 方式二：GitHub Actions Artifacts（日常构建）
 
-每次 push 自动上传，保留 90 天：
+主分支或开发分支推送，以及面向这些分支的 PR 构建成功后，在 Actions 中查看产物。
 
 - 打开 <https://github.com/shrimp-211/obsidian-backup/actions>
 - 点击最新一次成功的 run
@@ -75,7 +75,7 @@ cd mc26.2
 2. 启动游戏服，用 OP 或控制台执行 `/obsidian backup --tag before-update`，完成后执行 `/obsidian list` 和 `/obsidian verify`。
 3. 默认每 30 分钟自动保存世界并在后台备份，保留最近 10 份自动快照。**升级后原本未生效的定时选项会生效**。按需在启动前创建 UTF-8 配置文件，重启生效。
 
-Fabric / Forge / NeoForge 使用 `config/obsidian.properties`，Bukkit/Paper 使用 `plugins/ObsidianBackup/config.properties`。同名 JVM 参数 `-Dobsidian.*` 优先。
+Fabric / Forge / NeoForge 使用 `config/obsidian.properties`，Bukkit/Paper 使用 `plugins/ObsidianBackup/config.properties`。同名 JVM 参数 `-Dobsidian.*` 优先。可从[配置模板](examples/obsidian.properties)开始，按需设置排除列表。
 
 ```properties
 obsidian.engine=embedded
@@ -164,6 +164,23 @@ java -jar /opt/obsidian/obsidian-cli.jar verify /data/mc
 */10 * * * * /usr/bin/java -jar /opt/obsidian/obsidian-cli.jar pull /data/mc mc-source latest
 17 3 * * * /usr/bin/java -jar /opt/obsidian/obsidian-cli.jar pull /data/mc mc-source all
 ```
+
+### Linux 备份机可选用 systemd 用户定时器
+
+如果使用 systemd，可选择[定时器模板](examples/systemd/)代替上面的 cron。默认每 10 分钟拉取最新快照。先用备份账户在 B 手动测试 `pull`，确认该账户能写入目标目录。若目录、SSH 别名或 Java 路径与示例不同，先修改 service 文件的 `ExecStart`。需要补齐历史时，把最后的 `latest` 改为 `all`。
+
+在项目或解压目录下执行以下命令，已存在同名服务时请先检查原配置。
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp examples/systemd/obsidian-pull.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now obsidian-pull.timer
+systemctl --user start obsidian-pull.service
+journalctl --user -u obsidian-pull.service -n 20
+```
+
+用户服务需要活跃的用户管理器。无人登录的长期备份机请由管理员为该账户启用 linger，或选用 cron。停止定时拉取用 `systemctl --user disable --now obsidian-pull.timer`，已保存的数据会保留。
 
 ### 离线备份和灾难恢复
 
