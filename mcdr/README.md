@@ -7,9 +7,10 @@ MCDR 使用 `!!obackup`，简写为 `!!ob`。如果你装的是 Fabric、Forge�
 ## 第一次使用
 
 1. 按 [Sidecar 部署说明](../examples/sidecar/README.md) 启动守护进程。记下套接字路径和随机令牌。
-2. 把 `mcdr_backup` 文件夹放入 MCDR 的 `plugins/` 目录。首次加载后，编辑 MCDR 配置目录下的 `mcdr_backup/config.json`，通常是 `config/mcdr_backup/config.json`。将 `sidecar_token` 改成与守护进程一致的随机值。若两个程序的工作目录不同，请用绝对路径填写 `sidecar_socket`。
-3. 重启 MCDR 或运行 `!!MCDR reload plugin mcdr_backup`。
-4. 输入 `!!ob` 查看帮助，再用 `!!ob status` 测试连接。确认成功后执行 `!!ob backup`，保存返回的快照 ID。
+2. 把本仓库的整个 `mcdr/` 目录复制到 MCDR 的 `plugins/` 下。确认 `plugins/mcdr/mcdreforged.plugin.json` 和 `plugins/mcdr/mcdr_backup/__init__.py` 同时存在。如果使用打包好的 `.mcdr` 文件，直接放进 `plugins/`，两种方式选一种。
+3. 将下方配置保存到 MCDR 的 `config/mcdr_backup/config.json`。把 `sidecar_token` 换成与守护进程一致的随机值。若两个程序的工作目录不同，请用绝对路径填写 `sidecar_socket`。
+4. 重启 MCDR 或运行 `!!MCDR reload plugin mcdr_backup`。
+5. 输入 `!!ob` 查看帮助，再用 `!!ob status` 测试连接。确认成功后执行 `!!ob backup`，保存返回的快照 ID。
 
 ## 配置（config.json）
 

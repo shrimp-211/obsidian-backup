@@ -45,6 +45,7 @@ DEFAULT_CONFIG = {
 
 CONFIG_FILE = "config.json"
 HISTORY_FILE = "backup_history.json"
+_data_folder = None
 
 _config = dict(DEFAULT_CONFIG)
 _scheduler = None
@@ -84,7 +85,7 @@ def _fmt_bytes(n):
 
 
 def _reply(src: CommandSource, text) -> None:
-    src.reply(RText(text))
+    src.reply(text if isinstance(text, (RText, RTextList)) else RText(text))
 
 
 def _ok(src, msg) -> None:
@@ -288,7 +289,8 @@ def _run_op(src: CommandSource, op: str, params: dict, ok_msg: str):
 # =========================================================================
 
 def _history_path() -> str:
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), HISTORY_FILE)
+    # Packed .mcdr files are read-only. Keep runtime data in MCDR’s plugin folder.
+    return os.path.join(_data_folder, HISTORY_FILE)
 
 
 def _load_history() -> list:
@@ -472,7 +474,8 @@ HELP_TEXT = RTextList(
 
 
 def on_load(server: PluginServerInterface, prev_module):
-    global _config, _scheduler
+    global _config, _scheduler, _data_folder
+    _data_folder = server.get_data_folder()
     _config = server.load_config_simple(CONFIG_FILE, default_config=DEFAULT_CONFIG)
     server.register_help_message("!!obackup", RText("查看 Obsidian Backup 命令，也可输入 !!ob"))
     register_commands(server)
