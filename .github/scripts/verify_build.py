@@ -67,6 +67,8 @@ def verify(mc, loader):
             check_class(jar, engine, java)
             if loader == 'bukkit':
                 meta = jar.read('plugin.yml').decode()
+                if not re.search(r'^  obackup:\n    aliases: \[ob\]$', meta, re.M):
+                    raise ValueError('Missing /obackup command or /ob alias in plugin.yml')
                 api = '.'.join(mc.split('.')[:2])
                 if f'api-version: "{api}"' not in meta or not re.search(r'^version: ' + re.escape(mc) + '-', meta, re.M):
                     raise ValueError(f'Unexpected plugin.yml for {mc}')

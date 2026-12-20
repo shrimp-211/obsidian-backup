@@ -17,9 +17,16 @@ java {
 
 repositories {
     mavenCentral()
+    maven {
+        url = 'https://libraries.minecraft.net/'
+        content { includeModule 'com.mojang', 'brigadier' }
+    }
 }
 
 dependencies {
+    // Minecraft supplies Brigadier at runtime. Compile against the oldest supported API.
+    compileOnly 'com.mojang:brigadier:1.0.18'
+    testImplementation 'com.mojang:brigadier:1.0.18'
     implementation 'com.google.code.gson:gson:2.11.0'
     // Windows Named Pipe support (UDS is Unix-only; JNA binds the Win32 API)
     implementation 'net.java.dev.jna:jna:5.14.0'
@@ -44,7 +51,7 @@ tasks.register('cliJar', Jar) {
     archiveFileName = 'obsidian-cli.jar'
     manifest { attributes 'Main-Class': 'com.obsidian.backup.common.BackupCli' }
     from sourceSets.main.output
-    exclude '**/Ipc*.class', '**/NamedPipe*.class', '**/module-info.class'
+    exclude '**/BackupCommands.class', '**/BrigadierCommands.class', '**/Ipc*.class', '**/NamedPipe*.class', '**/module-info.class'
     from {
         configurations.runtimeClasspath.findAll { it.name.startsWith('gson-') }.collect { zipTree(it) }
     }

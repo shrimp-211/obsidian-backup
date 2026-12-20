@@ -13,7 +13,7 @@ ${mod_description}
 
 Subsystems:
 - Sidecar IPC bridge via Unix Domain Socket (UDS)
-- Brigadier command tree: /obsidian backup, status, restore, top
+- Brigadier command tree: /obackup backup, status, restore, top
 - In-game BossBar progress indicator
 - Application Hook API for backup lifecycle events
 - ACID backup transaction support
