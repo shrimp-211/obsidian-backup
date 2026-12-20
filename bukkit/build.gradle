@@ -50,5 +50,7 @@ jar {
 }
 
 processResources {
-    filesMatching('plugin.yml') { expand(version: project.version) }
+    def metadata = [version: project.version, apiVersion: v.bukkit_api]
+    inputs.properties(metadata)
+    filesMatching('plugin.yml') { expand(metadata) }
 }

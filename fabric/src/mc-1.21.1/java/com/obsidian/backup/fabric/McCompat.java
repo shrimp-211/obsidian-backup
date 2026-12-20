@@ -5,8 +5,7 @@ import net.minecraft.commands.CommandSourceStack;
 /**
  * Minecraft version-specific compatibility shim (1.21.1).
  *
- * MC 1.21.1 uses integer operator levels; 1.21.2+ uses the {@code Permission}
- * object system. This shim abstracts that difference.
+ * Shared by targets using integer operator levels.
  */
 public final class McCompat {
     private McCompat() {}

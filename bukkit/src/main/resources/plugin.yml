@@ -1,7 +1,7 @@
 name: ObsidianBackup
 version: ${version}
 main: com.obsidian.backup.bukkit.ObsidianBackupPlugin
-api-version: "1.20"
+api-version: "${apiVersion}"
 description: Enterprise-grade CAS incremental backup system for Minecraft servers
 author: ObsidianTeam
 website: https://github.com/shrimp-211/obsidian-backup

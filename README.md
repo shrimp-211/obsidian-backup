@@ -8,16 +8,20 @@
 
 ## 📦 支持矩阵
 
-| 加载器 | 1.20.1 | 1.21.1 | 1.21.11 | 26.2 |
-|--------|:------:|:------:|:-------:|:----:|
-| NeoForge (Kotlin) | — | ✅ | ✅ | ❌¹ |
-| Fabric | ✅ | ✅ | ✅ | ✅ |
-| Forge | ✅ | ✅ | ❌² | ❌¹ |
-| Paper/Bukkit | ✅ | ✅ | ✅ | ✅ |
-| MCDR 插件 | ✅ | ✅ | ✅ | ✅ |
+下载时按 **服务端的 Minecraft 版本和加载器** 选择一个 JAR。默认构建仍为 1.21.1。表中 Java 版本是游戏端的运行要求，独立备份机使用 Java 21 和 `obsidian-cli.jar`。
 
-> ¹ 26.2 需要 Gradle 9，ForgeGradle 6 / neogradle 尚未适配 Gradle 9。
-> ² forge 1.21.11（forge 61）需 ForgeGradle 7，尚未发布。
+| Minecraft | Java | Fabric | Paper / Bukkit | Forge | NeoForge |
+|---|---|:---:|:---:|:---:|:---:|
+| 1.19.2、1.19.4 | 17 | ✅ | ✅ | — | — |
+| 1.20.1 | 17 | ✅ | ✅ | ✅ | — |
+| 1.20.4 | 17 | ✅ | ✅ | — | — |
+| 1.20.6 | 21 | ✅ | ✅ | — | — |
+| 1.21.1 | 21 | ✅ | ✅ | ✅ | ✅ |
+| 1.21.4、1.21.8 | 21 | ✅ | ✅ | — | — |
+| 1.21.11 | 21 | ✅ | ✅ | — | ✅ |
+| 26.2 | 25 | ✅ | ✅ | — | — |
+
+表格列出构建目标。Fabric 需要与游戏版本匹配的 Fabric API。MCDR 独立使用 Sidecar，安装和兼容性见 [MCDR 说明](mcdr/README.md)。
 
 ---
 
@@ -46,26 +50,21 @@
 # 独立 CLI 和测试，默认 Java 21，产物 common/build/libs/obsidian-cli.jar
 ./gradlew :common:build :common:cliJar --configure-on-demand
 
-# 主构建（1.20.1 / 1.21.1 / 1.21.11，Gradle 8.14）
-./gradlew :fabric:build :forge:build :bukkit:build :neoforge:build      # 默认 1.21.1
-./gradlew :fabric:build :forge:build :bukkit:build -Pmc=1.20.1         # 1.20.1
-./gradlew :fabric:build :bukkit:build :neoforge:build -Pmc=1.21.11    # 1.21.11
+# Gradle 8.14 在 JDK 21 上运行。构建 1.19.x 到 1.20.4 还需 JDK 17，可由 Gradle 自动获取。
+# 选择所需版本，例子中的 1.20.4 可换成表中任意 1.x 目标
+./gradlew :fabric:build :bukkit:build -Pmc=1.20.4 --configure-on-demand
+./gradlew :fabric:build :bukkit:build -Pmc=1.21.8 --configure-on-demand
 
-# 26.2 独立构建（Gradle 9.5.1 + Java 25）
+# 其他加载器按上表选择
+./gradlew :forge:build -Pmc=1.20.1 --configure-on-demand
+./gradlew :neoforge:build -Pmc=1.21.1 --configure-on-demand
+
+# 26.2 使用独立的 Gradle 9.5.1 和 Java 25
 cd mc26.2
 ./gradlew :fabric:build :bukkit:build
 ```
 
-构建产物位置：
-
-| 加载器 | 产物路径 |
-|--------|---------|
-| Fabric | `fabric/build/libs/obsidian-backup-fabric-<mc>.jar` |
-| Forge | `forge/build/libs/obsidian-backup-forge-<mc>.jar` |
-| Bukkit | `bukkit/build/libs/obsidian-backup-bukkit-<mc>.jar` |
-| NeoForge | `mod-neoforge/build/libs/obsidian-backup-neoforge.jar` |
-| Fabric 26.2 | `mc26.2/fabric/build/libs/obsidian-backup-fabric-26.2.jar` |
-| Bukkit 26.2 | `mc26.2/bukkit/build/libs/obsidian-backup-bukkit-26.2.jar` |
+构建产物在对应模块的 `build/libs/` 下。NeoForge 的目录为 `mod-neoforge/`，26.2 的模块位于 `mc26.2/`。安装时跳过以 `-sources.jar` 结尾的源码包。
 
 ---
 

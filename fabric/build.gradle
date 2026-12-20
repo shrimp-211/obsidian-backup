@@ -1,6 +1,6 @@
 plugins {
     // loom 1.13.x is the latest line compatible with Gradle 8.14 (1.14+ needs
-    // Gradle 9). It supports 1.20.1 → 1.21.11.
+    // Gradle 9). It supports 1.19.2 → 1.21.11.
     id 'fabric-loom' version '1.13.3'
     id 'maven-publish'
 }
@@ -13,13 +13,7 @@ def mcVersion = project.mc
 version = "${mcVersion}-${rootProject.mod_version}"
 group = 'com.obsidian.backup'
 
-// Version-specific source dir for the McCompat shim (selected by -Pmc).
-// 1.20.1 reuses 1.21.1 (legacy hasPermission(int)); 26.2 reuses 1.21.11
-// (Permission object system introduced in MC 1.21.2+).
-def compatVersion = mcVersion
-if (mcVersion == '1.20.1') compatVersion = '1.21.1'
-if (mcVersion == '26.2') compatVersion = '1.21.11'
-def mcCompatDir = "src/mc-${compatVersion}/java"
+def mcCompatDir = "src/mc-${v.compat}/java"
 sourceSets {
     main {
         java { srcDirs = ['src/main/java', mcCompatDir] }
@@ -71,9 +65,8 @@ jar {
 }
 
 processResources {
-    inputs.property('minecraftVersion', project.mc)
-    filesMatching('fabric.mod.json') {
-        expand(version: project.version, minecraftVersion: project.mc,
-            fabricLoader: v.fabric_loader, javaVersion: v.java_version)
-    }
+    def metadata = [version: project.version, minecraftVersion: mcVersion,
+                    fabricLoader: v.fabric_loader, javaVersion: v.java_version]
+    inputs.properties(metadata)
+    filesMatching('fabric.mod.json') { expand(metadata) }
 }
