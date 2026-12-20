@@ -1,6 +1,7 @@
 name: Build & Test
 
 on:
+  workflow_call:
   push:
     branches: [master, main, develop]
   pull_request:
@@ -12,46 +13,48 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Java multi-version multi-loader
+  targets:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.versions.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: versions
+        run: echo "matrix=$(python3 .github/scripts/verify_build.py --matrix)" >> "$GITHUB_OUTPUT"
+
   java:
-    name: Java ${{ matrix.mc }} (${{ matrix.loader }})
+    needs: targets
+    name: MC ${{ matrix.mc }} (${{ matrix.loader }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      # 26.2 requires Gradle 9 (loom 1.14+) which ForgeGradle 6 rejects at
-      # runtime ("Gradle 9.0+ not supported yet"). 1.20.1/1.21.1/1.21.11 are
-      # covered here (loom 1.13.3 + Gradle 8.14).
-      matrix:
-        mc: ['1.21.1', '1.20.1', '1.21.11']
-        loader: [fabric, forge, bukkit]
-        exclude:
-          # forge 61 (MC 1.21.11) — ForgeGradle 6.0.54 cannot generate its
-          # official mappings (needs a newer ForgeGradle).
-          - mc: '1.21.11'
-            loader: forge
-
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Java
-        uses: actions/setup-java@v5
+      - uses: actions/setup-java@v5
+        if: matrix.java == 17
         with:
-          distribution: 'temurin'
-          # Java 21 daemon; bytecode release is controlled per-module via
-          # options.release / java.toolchain in versions.gradle.
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
           java-version: 21
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Build ${{ matrix.loader }} (${{ matrix.mc }})
-        run: ./gradlew :${{ matrix.loader }}:build -Pmc=${{ matrix.mc }} --no-daemon
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and check loader metadata and bytecode
+        env:
+          MC: ${{ matrix.mc }}
+          LOADER: ${{ matrix.loader }}
+        run: |
+          ./gradlew :common:test ":${LOADER}:build" "-Pmc=$MC" --configure-on-demand --no-daemon
+          python3 .github/scripts/verify_build.py "$MC" "$LOADER"
+      - uses: actions/upload-artifact@v4
         with:
           name: obsidian-backup-${{ matrix.loader }}-${{ matrix.mc }}
-          path: ${{ matrix.loader }}/build/libs/*.jar
+          if-no-files-found: error
+          path: |
+            ${{ matrix.module }}/build/libs/*.jar
+            !${{ matrix.module }}/build/libs/*-sources.jar
 
   # Common module (version-independent)
   common:
@@ -70,31 +73,13 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Build common
-        run: ./gradlew :common:build --no-daemon
+        run: ./gradlew :common:build :common:cliJar --configure-on-demand --no-daemon
 
-  # NeoForge module (Kotlin implementation; -Pmc switches 1.21.1/1.21.11/26.2)
-  # NOTE: 26.2 excluded — neogradle 7.1.38 has no Gradle 9 release yet.
-  neoforge:
-    name: NeoForge ${{ matrix.mc }}
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        mc: ['1.21.1', '1.21.11']
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Java
-        uses: actions/setup-java@v5
+      - uses: actions/upload-artifact@v4
         with:
-          distribution: 'temurin'
-          java-version: 21
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Build neoforge (${{ matrix.mc }})
-        run: ./gradlew :neoforge:build -Pmc=${{ matrix.mc }} --no-daemon
+          name: obsidian-cli
+          if-no-files-found: error
+          path: common/build/libs/obsidian-cli.jar
 
   # Minecraft 26.2 standalone build (Gradle 9 + Java 25; Fabric + Bukkit —
   # MC 26.x needs no mappings, but ForgeGradle 6 rejects Gradle 9 and
@@ -126,4 +111,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: obsidian-backup-${{ matrix.loader }}-26.2
-          path: mc26.2/${{ matrix.loader }}/build/libs/*.jar
+          if-no-files-found: error
+          path: |
+            mc26.2/${{ matrix.loader }}/build/libs/*.jar
+            !mc26.2/${{ matrix.loader }}/build/libs/*-sources.jar

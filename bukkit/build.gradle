@@ -48,3 +48,9 @@ jar {
     }
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
+
+processResources {
+    def metadata = [version: project.version, apiVersion: v.bukkit_api]
+    inputs.properties(metadata)
+    filesMatching('plugin.yml') { expand(metadata) }
+}

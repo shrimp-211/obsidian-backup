@@ -3,9 +3,7 @@ plugins {
     id 'maven-publish'
 }
 
-// The common module contains no MC-version-specific code. The bytecode target
-// follows the active version matrix (v.java_version): release 21 when building
-// 1.21.1, release 17 when building 1.20.1 — always matching the loaders.
+// Match the shared engine bytecode to the Java runtime of the selected loader.
 apply from: rootProject.file('versions.gradle')
 def v = versions()
 
@@ -42,3 +40,21 @@ publishing {
         }
     }
 }
+
+// Standalone pull/restore tool. No game, loader, JNA or external classpath required.
+tasks.register('cliJar', Jar) {
+    archiveFileName = 'obsidian-cli.jar'
+    manifest { attributes 'Main-Class': 'com.obsidian.backup.common.BackupCli' }
+    from sourceSets.main.output
+    exclude '**/Ipc*.class', '**/NamedPipe*.class', '**/module-info.class'
+    from {
+        configurations.runtimeClasspath.findAll { it.name.startsWith('gson-') }.collect { zipTree(it) }
+    }
+}
+
+dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
+}
+
+test { useJUnitPlatform() }

@@ -1,0 +1,9 @@
+[Unit]
+Description=Pull Minecraft backups every ten minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/10:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

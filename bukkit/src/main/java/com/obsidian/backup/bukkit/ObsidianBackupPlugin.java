@@ -1,5 +1,6 @@
 package com.obsidian.backup.bukkit;
 
+import com.obsidian.backup.common.BackupScheduler;
 import com.obsidian.backup.common.EmbeddedBackupEngine;
 import com.obsidian.backup.common.IpcClient;
 import com.obsidian.backup.common.IpcProtocol;
@@ -24,6 +25,7 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
     private ObsidianConfig config;
     private IpcClient ipcClient;
     private EmbeddedBackupEngine embeddedEngine;
+    private BackupScheduler scheduler;
     private final IpcClient.Logger ipcLogger = new IpcClient.Logger() {
         @Override public void info(String msg, Object... args) {
             getLogger().info(String.format(msg.replace("{}", "%s"), args));
@@ -50,7 +52,9 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
 
         // Init embedded engine or connect to Sidecar
         if (config.isEmbedded()) {
-            embeddedEngine = new EmbeddedBackupEngine(getServer().getWorldContainer().toPath());
+            embeddedEngine = EmbeddedBackupEngine.open(getServer().getWorldContainer().toPath(), config);
+            scheduler = new BackupScheduler(embeddedEngine, config, this::saveWorlds, getLogger()::info);
+            Bukkit.getScheduler().runTaskTimer(this, scheduler::tick, 20L, 20L);
             getLogger().info("[Obsidian Backup] Embedded engine — no external process");
         } else {
             Bukkit.getScheduler().runTaskLater(this, () -> {
@@ -66,8 +70,14 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
         getLogger().info("[Obsidian Backup] Bukkit plugin enabled. Socket: " + config.sidecarSocketPath());
     }
 
+    private void saveWorlds() {
+        getServer().savePlayers();
+        getServer().getWorlds().forEach(org.bukkit.World::save);
+    }
+
     @Override
     public void onDisable() {
+        if (scheduler != null) scheduler.close();
         if (ipcClient != null) ipcClient.close();
         getLogger().info("[Obsidian Backup] Bukkit plugin disabled");
     }
@@ -77,7 +87,7 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
                               @NotNull String label, String[] args) {
         if (args.length == 0) {
             sender.sendMessage(ChatColor.GOLD + "Obsidian Backup v" + getDescription().getVersion());
-            sender.sendMessage(ChatColor.GRAY + "/obsidian status - 实时状态诊断");
+            sender.sendMessage(ChatColor.GRAY + "/obsidian status - 实时状态诊断，/obsidian list - 最近快照");
             sender.sendMessage(ChatColor.GRAY + "/obsidian backup [--tag <tag>] [--full] - 启动备份");
             sender.sendMessage(ChatColor.GRAY + "/obsidian restore <id> [--file <path>] - 恢复快照");
             sender.sendMessage(ChatColor.GRAY + "/obsidian top [limit] - 存储空间分析");
@@ -87,8 +97,28 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
             return true;
         }
 
-        String sub = args[0].toLowerCase();
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        String permission = switch (sub) {
+            case "backup" -> "snapshot";
+            case "restore" -> "restore";
+            case "verify" -> "verify";
+            default -> "monitor";
+        };
+        if (!sender.hasPermission("obsidian.admin." + permission)) {
+            send(sender, "&c权限不足");
+            return true;
+        }
         switch (sub) {
+            case "list" -> {
+                if (!config.isEmbedded()) { send(sender, "&c仅限内置引擎"); break; }
+                Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                    try {
+                        send(sender, embeddedEngine.recentSnapshots());
+                    } catch (Exception e) {
+                        send(sender, "&c查询失败 " + e.getMessage());
+                    }
+                });
+            }
             case "status" -> {
                 if (config.isEmbedded()) {
                     send(sender, "&a内置引擎状态: " + (embeddedEngine.isRunning() ? "备份中" : "空闲"));
@@ -113,10 +143,14 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
                 boolean full = hasArg(args, "--full");
                 boolean cancel = hasArg(args, "--cancel");
 
-                if (cancel) {
+                if (cancel && config.isEmbedded()) {
+                    embeddedEngine.cancel();
+                    send(sender, "&e已请求取消");
+                } else if (cancel) {
                     ipcClient.sendRequest(IpcProtocol.OpCode.CANCEL, Map.of(),
                         resp -> send(sender, "ok".equals(resp.status) ? "&a已终止并回滚" : "&c终止失败"));
                 } else if (config.isEmbedded()) {
+                    saveWorlds();
                     send(sender, "&b启动" + (full ? "全量" : "增量") + "备份" +
                         (tag != null ? " (标签: " + tag + ")" : "") + "...");
                     new Thread(() -> {
@@ -152,8 +186,9 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
                     send(sender, "&b正在恢复快照 " + sid + "...");
                     new Thread(() -> {
                         try {
-                            embeddedEngine.restore(sid);
-                            send(sender, "&a恢复完成");
+                            if (chunk != null) throw new IllegalArgumentException("内置引擎不支持单区块恢复");
+                            var path = embeddedEngine.stageRestore(sid, file);
+                            send(sender, "&a已恢复至 " + path + "，请停服后替换");
                         } catch (Exception e) {
                             send(sender, "&c恢复失败: " + e.getMessage());
                         }
@@ -267,7 +302,7 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
     public List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command,
                                        @NotNull String alias, String[] args) {
         if (args.length == 1) {
-            return filter(List.of("status", "backup", "restore", "top", "diff", "verify", "forecast"), args[0]);
+            return filter(List.of("status", "list", "backup", "restore", "top", "diff", "verify", "forecast"), args[0]);
         }
         return switch (args[0].toLowerCase()) {
             case "backup" -> filter(List.of("--tag", "--full", "--cancel"), args[args.length - 1]);
@@ -297,7 +332,11 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
         catch (NumberFormatException e) { return def; }
     }
 
-    private static void send(CommandSender sender, String msg) {
+    private void send(CommandSender sender, String msg) {
+        if (!Bukkit.isPrimaryThread()) {
+            if (isEnabled()) Bukkit.getScheduler().runTask(this, () -> send(sender, msg));
+            return;
+        }
         sender.sendMessage(ChatColor.translateAlternateColorCodes('&', msg));
     }
 }

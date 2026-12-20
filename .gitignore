@@ -4,6 +4,7 @@
 **/.gradle/
 mod-neoforge/out/
 mod-neoforge/run/
+mod-neoforge/runs/
 mod-neoforge/logs/
 
 # IDE
@@ -16,10 +17,7 @@ mod-neoforge/logs/
 Thumbs.db
 
 # Obsidian runtime
-.obsidian/ipc/obsidian.sock
-.obsidian/store/
-.obsidian/rocksdb/
-.obsidian/sandbox/
+.obsidian/
 .claude/
 
 # Python

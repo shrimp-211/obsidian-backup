@@ -1,5 +1,6 @@
 package com.obsidian.backup.fabric;
 
+import com.obsidian.backup.common.BackupScheduler;
 import com.obsidian.backup.common.EmbeddedBackupEngine;
 import com.obsidian.backup.common.IpcClient;
 import com.obsidian.backup.common.IpcProtocol;
@@ -38,6 +39,7 @@ public class ObsidianBackupFabric implements DedicatedServerModInitializer {
     private ObsidianConfig config;
     private IpcClient ipcClient;
     private EmbeddedBackupEngine embeddedEngine;
+    private BackupScheduler scheduler;
     private final IpcClient.Logger ipcLogger = new IpcClient.Logger() {
         @Override public void info(String msg, Object... args) { LOGGER.info(msg, args); }
         @Override public void warn(String msg, Object... args) { LOGGER.warn(msg, args); }
@@ -60,7 +62,9 @@ public class ObsidianBackupFabric implements DedicatedServerModInitializer {
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             if (config.isEmbedded()) {
                 LOGGER.info("[Obsidian Backup] Embedded engine — no external process");
-                embeddedEngine = new EmbeddedBackupEngine(server.getServerDirectory());
+                embeddedEngine = EmbeddedBackupEngine.open(java.nio.file.Path.of(server.getServerDirectory().toString()), config);
+                scheduler = new BackupScheduler(embeddedEngine, config,
+                    () -> server.saveEverything(true, true, true), LOGGER::info);
             } else {
                 LOGGER.info("[Obsidian Backup] Server started — connecting to Sidecar...");
                 ipcClient.connect();
@@ -69,10 +73,12 @@ public class ObsidianBackupFabric implements DedicatedServerModInitializer {
 
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             LOGGER.info("[Obsidian Backup] Server stopping — disconnecting...");
+            if (scheduler != null) scheduler.close();
             ipcClient.close();
         });
 
         ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (scheduler != null) scheduler.tick();
             ipcClient.pollResponses();
         });
 
@@ -82,6 +88,18 @@ public class ObsidianBackupFabric implements DedicatedServerModInitializer {
     private void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
         var root = literal("obsidian")
             .requires(McCompat::isOp)
+            .then(literal("list").requires(src -> config.isEmbedded()).executes(ctx -> {
+                var src = ctx.getSource();
+                new Thread(() -> {
+                    try {
+                        String recent = embeddedEngine.recentSnapshots();
+                        src.getServer().execute(() -> sendInfo(src, recent));
+                    } catch (Exception e) {
+                        src.getServer().execute(() -> sendError(src, e.getMessage()));
+                    }
+                }, "Obsidian-List").start();
+                return 1;
+            }))
             .then(literal("status")
                 .executes(ctx -> {
                     if (config.isEmbedded()) {
@@ -111,6 +129,11 @@ public class ObsidianBackupFabric implements DedicatedServerModInitializer {
                     })))
                 .then(literal("--full").executes(ctx -> executeBackup(ctx.getSource(), null, false)))
                 .then(literal("--cancel").executes(ctx -> {
+                    if (config.isEmbedded()) {
+                        embeddedEngine.cancel();
+                        sendInfo(ctx.getSource(), "已请求取消");
+                        return 1;
+                    }
                     ipcClient.sendRequest(IpcProtocol.OpCode.CANCEL, Map.of(), resp -> {
                         if ("ok".equals(resp.status)) {
                             sendSuccess(ctx.getSource(), "备份事务已终止并回滚");
@@ -240,6 +263,7 @@ public class ObsidianBackupFabric implements DedicatedServerModInitializer {
         sendInfo(src, incremental ? "启动增量备份..." : "启动全量备份...");
         if (config.isEmbedded()) {
             // Embedded engine — run on a background thread so the main tick isn't blocked.
+            src.getServer().saveEverything(true, true, true);
             new Thread(() -> {
                 try {
                     var result = embeddedEngine.backup(tag, incremental);
@@ -273,8 +297,9 @@ public class ObsidianBackupFabric implements DedicatedServerModInitializer {
         if (config.isEmbedded()) {
             new Thread(() -> {
                 try {
-                    embeddedEngine.restore(sid);
-                    src.sendSystemMessage(Component.literal("✅ 恢复完成").withStyle(ChatFormatting.GREEN));
+                    if (chunkCoord != null) throw new IllegalArgumentException("内置引擎不支持单区块恢复");
+                    var path = embeddedEngine.stageRestore(sid, filePath);
+                    sendSuccess(src, "已恢复至 " + path + "，请停服后替换");
                 } catch (Exception e) {
                     src.sendSystemMessage(Component.literal("❌ 恢复失败: " + e.getMessage())
                         .withStyle(ChatFormatting.RED));

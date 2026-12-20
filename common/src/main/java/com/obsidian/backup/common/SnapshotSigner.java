@@ -1,5 +1,7 @@
 package com.obsidian.backup.common;
 
+import com.obsidian.backup.common.engine.ObjectStore;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,11 +19,19 @@ import java.util.Base64;
 public final class SnapshotSigner {
 
     private final KeyPair keyPair;
-    private final Path keyPath;
 
-    private SnapshotSigner(KeyPair keyPair, Path keyPath) {
+    private SnapshotSigner(KeyPair keyPair) {
         this.keyPair = keyPair;
-        this.keyPath = keyPath;
+    }
+
+    /** Verification-only access for SSH serving and off-site copies. */
+    static SnapshotSigner verifier(byte[] encoded) throws IOException {
+        try {
+            var spec = new java.security.spec.X509EncodedKeySpec(encoded);
+            return new SnapshotSigner(new KeyPair(KeyFactory.getInstance("Ed25519").generatePublic(spec), null));
+        } catch (GeneralSecurityException e) {
+            throw new IOException("Invalid snapshot public key", e);
+        }
     }
 
     /** Load (or generate and persist) the signing key pair. */
@@ -37,18 +47,23 @@ public final class SnapshotSigner {
                 PrivateKey priv = kf.generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(raw));
                 PublicKey pub = kf.generatePublic(
                     new java.security.spec.X509EncodedKeySpec(Files.readAllBytes(keysDir.resolve("sign.pub"))));
-                return new SnapshotSigner(new KeyPair(pub, priv), keyPath);
+                SnapshotSigner signer = new SnapshotSigner(new KeyPair(pub, priv));
+                if (!signer.verify(pub.getEncoded(), signer.sign(pub.getEncoded()))) throw new IOException("Mismatched signing key pair");
+                return signer;
             } catch (Exception e) {
                 throw new IOException("Failed to load Ed25519 key", e);
             }
         }
 
+        if (Files.exists(keysDir.resolve("sign.pub"))) {
+            throw new IOException("Missing signing key or read-only replica");
+        }
         try {
             KeyPairGenerator kpg = KeyPairGenerator.getInstance("Ed25519");
             KeyPair kp = kpg.generateKeyPair();
-            Files.write(keyPath, kp.getPrivate().getEncoded());
-            Files.write(keysDir.resolve("sign.pub"), kp.getPublic().getEncoded());
-            return new SnapshotSigner(kp, keyPath);
+            ObjectStore.atomicWrite(keyPath, kp.getPrivate().getEncoded());
+            ObjectStore.atomicWrite(keysDir.resolve("sign.pub"), kp.getPublic().getEncoded());
+            return new SnapshotSigner(kp);
         } catch (NoSuchAlgorithmException e) {
             throw new IOException("Ed25519 unavailable", e);
         }

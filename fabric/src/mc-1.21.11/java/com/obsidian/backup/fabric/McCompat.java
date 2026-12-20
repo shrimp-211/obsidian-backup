@@ -6,7 +6,7 @@ import net.minecraft.server.permissions.Permissions;
 /**
  * Minecraft version-specific compatibility shim (1.21.11).
  *
- * MC 1.21.2+ replaced integer operator levels with the {@code Permission}
+ * MC 1.21.11 uses the {@code Permission}
  * object system. {@code GAMEMASTER} corresponds to the old level 2.
  */
 public final class McCompat {

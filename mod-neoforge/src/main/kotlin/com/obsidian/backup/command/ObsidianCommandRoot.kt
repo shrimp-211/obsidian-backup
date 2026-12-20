@@ -44,6 +44,19 @@ object ObsidianCommandRoot {
             .requires { src ->
                 McCompat.isOp(src) // OP level 2+ or integrated server
             }
+            .then(Commands.literal("list").requires { ObsidianBackupMod.instance.config.embeddedEngine }
+                .executes { ctx ->
+                    val engine = ObsidianBackupMod.instance.embeddedEngine!!
+                    Thread {
+                        try {
+                            val text = engine.recentSnapshots()
+                            ctx.source.server.execute { ctx.source.sendSystemMessage(ChatRenderer().info(text)) }
+                        } catch (e: Exception) {
+                            ctx.source.sendSystemMessage(ChatRenderer().error("查询失败 ${e.message}"))
+                        }
+                    }.start()
+                    1
+                })
             .then(statusCommand())
             .then(topCommand())
             .then(forecastCommand())
@@ -237,6 +250,11 @@ object ObsidianCommandRoot {
                         val mod = ObsidianBackupMod.instance
                         val source = ctx.source
 
+                        if (mod.config.embeddedEngine) {
+                            mod.embeddedEngine!!.cancel()
+                            source.sendSystemMessage(ChatRenderer().info("已请求取消"))
+                            return@executes 1
+                        }
                         mod.ipcClient.sendRequest(
                             op = IpcProtocol.OpCode.CANCEL,
                             params = emptyMap()
@@ -286,6 +304,7 @@ object ObsidianCommandRoot {
 
         if (mod.config.embeddedEngine) {
             val engine = mod.embeddedEngine!!
+            server.saveEverything(true, true, true)
             Thread {
                 try {
                     val result = engine.backup(tag, incremental)
@@ -404,8 +423,9 @@ object ObsidianCommandRoot {
             val engine = mod.embeddedEngine!!
             Thread {
                 try {
-                    engine.restore(snapshotId)
-                    source.sendSystemMessage(ChatRenderer().success("✅ 恢复完成"))
+                    require(chunkCoord == null) { "内置引擎不支持单区块恢复" }
+                    val path = engine.stageRestore(snapshotId, filePath)
+                    source.sendSystemMessage(ChatRenderer().success("已恢复至 $path，请停服后替换"))
                 } catch (e: Exception) {
                     source.sendSystemMessage(ChatRenderer().error("恢复失败: ${e.message}"))
                 }
@@ -827,6 +847,10 @@ object ObsidianCommandRoot {
         val mod = ObsidianBackupMod.instance
         val source = ctx.source
 
+        if (mod.config.embeddedEngine) {
+            source.sendSystemMessage(ChatRenderer().info("内置引擎请在备份机上运行 obsidian-cli.jar pull，详见 README"))
+            return 1
+        }
         val desc = when (action) {
             "push" -> "将快照 $snapshotId 推送到远程备份节点"
             "pull" -> "从远程备份节点拉取快照 $snapshotId"

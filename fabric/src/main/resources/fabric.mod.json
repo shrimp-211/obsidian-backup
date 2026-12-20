@@ -15,10 +15,10 @@
     "server": ["com.obsidian.backup.fabric.ObsidianBackupFabric"]
   },
   "depends": {
-    "fabricloader": ">=0.16",
-    "minecraft": ">=1.21.1",
+    "fabricloader": ">=${fabricLoader}",
+    "minecraft": "${minecraftVersion}",
     "fabric-api": "*",
-    "java": ">=21"
+    "java": ">=${javaVersion}"
   },
   "suggests": {
     "luckperms": ">=5"

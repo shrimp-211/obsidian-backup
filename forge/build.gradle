@@ -13,12 +13,7 @@ def mcVersion = project.mc
 version = "${mcVersion}-${rootProject.mod_version}"
 group = 'com.obsidian.backup'
 
-// Version-specific source dir for the McCompat shim (selected by -Pmc).
-// 1.20.1 reuses 1.21.1; 26.2 reuses 1.21.11 (Permission object system).
-def compatVersion = mcVersion
-if (mcVersion == '1.20.1') compatVersion = '1.21.1'
-if (mcVersion == '26.2') compatVersion = '1.21.11'
-def mcCompatDir = "src/mc-${compatVersion}/java"
+def mcCompatDir = "src/mc-${v.compat}/java"
 sourceSets {
     main {
         java { srcDirs = ['src/main/java', mcCompatDir] }
@@ -60,12 +55,6 @@ dependencies {
     minecraft "net.minecraftforge:forge:${mcVersion}-${v.forge_version}"
 
     implementation project(':common')
-
-    // Jar-in-jar for shared library
-    jarJar(project(':common')) {
-        jarJar.ranged(it, '[0.2,1)')
-    }
-    // Gson is transitive via common module
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -73,7 +62,9 @@ tasks.withType(JavaCompile).configureEach {
     options.release = v.java_version
 }
 
+evaluationDependsOn(':common')
 tasks.named('jar', Jar).configure {
+    from project(':common').sourceSets.main.output
     manifest {
         attributes([
             'Specification-Title': 'Obsidian Backup',
@@ -81,5 +72,12 @@ tasks.named('jar', Jar).configure {
             'Specification-Version': rootProject.mod_version,
             'Implementation-Timestamp': new Date().format("yyyy-MM-dd'T'HH:mm:ssZ")
         ])
+    }
+}
+
+processResources {
+    inputs.property('minecraftVersion', mcVersion)
+    filesMatching('META-INF/mods.toml') {
+        expand(version: project.version, forgeMajor: v.forge_version.tokenize('.')[0], mcVersion: mcVersion)
     }
 }

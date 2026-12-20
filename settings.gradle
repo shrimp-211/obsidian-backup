@@ -15,30 +15,24 @@ plugins {
 
 rootProject.name = 'obsidian-backup-parent'
 
-// Shared library — version-independent, loader-independent
-include 'common'
+// The 26.2 build has a separate Gradle 9 wrapper and settings.
+def targets = new groovy.json.JsonSlurper().parse(file('gradle/minecraft.json'))
+def activeMc = providers.gradleProperty('mc').getOrElse('1.21.1')
+def spec = targets[activeMc]
+if (spec == null) {
+    throw new GradleException("Unsupported -Pmc=${activeMc}. Choose ${targets.keySet().join(', ')}. For 26.2 run Gradle in mc26.2/")
+}
 
-// NeoForge (Kotlin mod) — supports 1.21.1 / 1.21.11 / 26.2. Minecraft 1.20.1
-// has no NeoForge release, so exclude it from the project graph for 1.20.1.
-def activeMc = (gradle.startParameter.projectProperties.get('mc') ?: '1.21.1') as String
-if (activeMc != '1.20.1') {
+include 'common', 'fabric', 'bukkit'
+if (spec.forge_version) include 'forge'
+if (spec.neoforge_version) {
     include 'neoforge'
     project(':neoforge').projectDir = file('mod-neoforge')
 }
 
-// Fabric (supports 1.21.1 and 1.20.1 via -Pmc=1.20.1)
-include 'fabric'
-
-// MinecraftForge (supports 1.21.1 and 1.20.1)
-include 'forge'
-
-// Paper/Bukkit (supports 1.21.1 and 1.20.1)
-include 'bukkit'
-
-// Global version constants — injected into every project so subprojects can
-// read them via `rootProject.mod_version` / `project.common_version`.
 gradle.beforeProject { project ->
     project.ext.common_version = '0.2.0'
     project.ext.mod_version = '0.2.0'
-    project.ext.mc = (project.findProperty('mc') ?: '1.21.1') as String
+    project.ext.mc = activeMc
+    project.ext.mcSpec = spec
 }

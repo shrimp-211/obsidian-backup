@@ -1,6 +1,5 @@
 // NeoForge module (Kotlin implementation).
-// Supports multiple MC versions via -Pmc: 1.21.1, 1.21.11, 26.2.
-// Minecraft 1.20.1 is NOT supported by NeoForge (no release exists).
+// Included only for targets with a NeoForge dependency in gradle/minecraft.json.
 plugins {
     id 'java-library'
     id 'eclipse'
@@ -13,7 +12,7 @@ plugins {
 apply from: rootProject.file('versions.gradle')
 def v = versions()
 
-def mcVersion = (findProperty('mc') ?: '1.21.1') as String
+def mcVersion = project.mc
 def neoVersion = v.neoforge_version
 if (neoVersion == null) {
     throw new GradleException("NeoForge does not support Minecraft ${mcVersion}")
@@ -38,14 +37,7 @@ java {
     withSourcesJar()
 }
 
-// Configure source sets for the Kotlin implementation.
-// Shared code lives in src/main/kotlin; the McCompat version shim is selected
-// from src/mc-<version>/kotlin based on -Pmc. 1.20.1 reuses 1.21.1; 26.2
-// reuses 1.21.11 (Permission object system).
-def compatVersion = mcVersion
-if (mcVersion == '1.20.1') compatVersion = '1.21.1'
-if (mcVersion == '26.2') compatVersion = '1.21.11'
-def mcCompatDir = "src/mc-${compatVersion}/kotlin"
+def mcCompatDir = "src/mc-${v.compat}/kotlin"
 sourceSets {
     main {
         kotlin { srcDirs = ['src/main/kotlin', mcCompatDir] }
@@ -116,7 +108,7 @@ tasks.withType(ProcessResources).configureEach {
         minecraft_version_range: "[${mcVersion},)",
         neo_version            : neoVersion,
         neo_version_range      : "[${neoBase},)",
-        loader_version_range   : '[7,)',
+        loader_version_range   : mcVersion == '1.21.1' ? '[4,)' : '[7,)',
         mod_id                 : 'obsidian_backup',
         mod_name               : 'Obsidian Backup',
         mod_version            : rootProject.mod_version,
@@ -149,4 +141,10 @@ idea {
         downloadSources = true
         downloadJavadoc = true
     }
+}
+
+// The embedded engine needs the shared classes on a dedicated server too.
+evaluationDependsOn(':common')
+tasks.named('jar', Jar).configure {
+    from project(':common').sourceSets.main.output
 }

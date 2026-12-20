@@ -44,3 +44,17 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.release = 25
 }
+
+processResources {
+    def metadata = [version: project.version, apiVersion: '1.20']
+    inputs.properties(metadata)
+    filesMatching('plugin.yml') { expand(metadata) }
+}
+
+jar {
+    dependsOn(':common:jar')
+    from {
+        configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
+    }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
