@@ -1,7 +1,5 @@
-plugins {
-    id 'java-library'
-    id 'maven-publish'
-}
+apply plugin: 'java-library'
+apply plugin: 'maven-publish'
 
 // Match the shared engine bytecode to the Java runtime of the selected loader.
 apply from: rootProject.file('versions.gradle')
@@ -58,3 +56,12 @@ dependencies {
 }
 
 test { useJUnitPlatform() }
+
+// Exercise the same configuration administrators install with the optional Rust daemon.
+processTestResources {
+    from(new File(buildscript.sourceFile.parentFile, '../examples/sidecar/obsidian.yml'))
+}
+test {
+    def sidecar = providers.environmentVariable('OBSIDIAN_SIDECAR_BIN')
+    if (sidecar.isPresent()) inputs.file(sidecar.get())
+}

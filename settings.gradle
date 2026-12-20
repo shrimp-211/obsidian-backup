@@ -15,12 +15,12 @@ plugins {
 
 rootProject.name = 'obsidian-backup-parent'
 
-// The 26.2 build has a separate Gradle 9 wrapper and settings.
+// The 26.x build has a separate Gradle 9 wrapper and settings.
 def targets = new groovy.json.JsonSlurper().parse(file('gradle/minecraft.json'))
 def activeMc = providers.gradleProperty('mc').getOrElse('1.21.1')
 def spec = targets[activeMc]
-if (spec == null) {
-    throw new GradleException("Unsupported -Pmc=${activeMc}. Choose ${targets.keySet().join(', ')}. For 26.2 run Gradle in mc26.2/")
+if (spec == null || spec.java_version >= 25) {
+    throw new GradleException("Unsupported -Pmc=${activeMc}. Choose ${targets.findAll { key, row -> row.java_version < 25 }.keySet().join(', ')}. For 26.x run Gradle in mc26.2/")
 }
 
 include 'common', 'fabric', 'bukkit'

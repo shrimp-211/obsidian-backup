@@ -48,7 +48,8 @@ public class ObsidianBackupForge {
 
     public ObsidianBackupForge() {
         config = ObsidianConfig.load();
-        ipcClient = new IpcClient(config.sidecarSocketPath(), config.authToken(), ipcLogger);
+        ipcClient = new IpcClient(config.sidecarSocketPath(), config.authToken(), ipcLogger,
+            config.connectTimeoutMs(), config.requestTimeoutMs());
 
         var modBus = FMLJavaModLoadingContext.get().getModEventBus();
         modBus.addListener(this::serverSetup);
@@ -81,7 +82,7 @@ public class ObsidianBackupForge {
                 () -> event.getServer().saveEverything(true, true, true), LOGGER::info);
         } else {
             LOGGER.info("[Obsidian Backup] Server started — connecting to Sidecar...");
-            ipcClient.connect();
+            ipcClient.connectAsync();
         }
     }
 
@@ -157,8 +158,8 @@ public class ObsidianBackupForge {
 
     private int doBackup(CommandSourceStack src, String tag, boolean incremental) {
         sendInfo(src, "启动备份...");
+        src.getServer().saveEverything(true, true, true);
         if (config.isEmbedded()) {
-            src.getServer().saveEverything(true, true, true);
             new Thread(() -> {
                 try {
                     var result = embeddedEngine.backup(tag, incremental);

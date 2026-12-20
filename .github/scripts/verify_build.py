@@ -1,4 +1,4 @@
-"""List supported Gradle 8 targets for CI, or check a built loader and its embedded engine."""
+"""List supported Minecraft targets for CI, or check a built loader and its embedded engine."""
 
 import io
 import json
@@ -20,11 +20,21 @@ ENTRY_POINTS = {
 
 def matrix():
     for mc, spec in TARGETS.items():
+        build = "mc26.2" if spec["java_version"] == 25 else "."
         for loader in ENTRY_POINTS:
             if loader in ('forge', 'neoforge') and not spec.get(loader + '_version'):
                 continue
             yield dict(mc=mc, loader=loader, module='mod-neoforge' if loader == 'neoforge' else loader,
-                       java=spec['java_version'])
+                       java=spec['java_version'], build=build)
+
+
+def ci_matrix():
+    # Fabric and Bukkit share the toolchain, common tests and Maven downloads.
+    # Keep ForgeGradle and NeoGradle in separate jobs because of their memory needs.
+    for row in matrix():
+        if row['loader'] == 'bukkit':
+            continue
+        yield row
 
 
 def check_class(jar, name, java):
@@ -36,7 +46,7 @@ def check_class(jar, name, java):
 
 def verify(mc, loader):
     row = next(t for t in matrix() if t['mc'] == mc and t['loader'] == loader)
-    directory = ROOT / row['module'] / 'build/libs'
+    directory = ROOT / row['build'] / row['module'] / 'build/libs'
     # Select the requested version even after multiple local builds.
     jars = [p for p in directory.glob(f'*-{mc}-*.jar') if not p.name.endswith('-sources.jar')]
     if len(jars) != 1:
@@ -47,7 +57,8 @@ def verify(mc, loader):
         engine = 'common/EmbeddedBackupEngine'
         if loader == 'fabric':
             meta = json.loads(jar.read('fabric.mod.json'))
-            if meta['depends']['minecraft'] != mc or meta['depends']['java'] != f'>={java}':
+            if (meta['depends']['minecraft'] != mc or meta['depends']['java'] != f'>={java}'
+                    or meta['depends']['fabricloader'] != '>=' + TARGETS[mc]['fabric_loader']):
                 raise ValueError(f"Incorrect Fabric dependencies: {meta['depends']}")
             common = next(j['file'] for j in meta['jars'] if '/common-' in j['file'])
             with ZipFile(io.BytesIO(jar.read(common))) as embedded:
@@ -64,13 +75,13 @@ def verify(mc, loader):
                 meta = tomllib.loads(jar.read('META-INF/' + path).decode())
                 deps = meta['dependencies']['obsidian_backup']
                 target = next(d['versionRange'] for d in deps if d['modId'] == 'minecraft')
-                if target not in (f'[{mc}]', f'[{mc},)'):
+                if target != f'[{mc}]':
                     raise ValueError(f'Unexpected Minecraft range: {target}')
     print(f'OK {jars[0].name} (Java {java})')
 
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['--matrix']:
-        print(json.dumps({'include': list(matrix())}, separators=(',', ':')))
+        print(json.dumps({'include': list(ci_matrix())}, separators=(',', ':')))
     else:
         verify(*sys.argv[1:])

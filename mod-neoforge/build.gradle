@@ -65,9 +65,6 @@ dependencies {
     // Shared library (IPC protocol + cross-platform Named Pipe support)
     implementation project(':common')
 
-    // Unix Domain Socket support (Java 16+ native, but JNR for older compat)
-    implementation 'com.github.jnr:jnr-unixsocket:0.38.23'
-
     // JSON processing (lightweight, no Jackson dependency)
     implementation 'com.google.code.gson:gson:2.11.0'
 }
@@ -105,7 +102,7 @@ tasks.withType(ProcessResources).configureEach {
     def neoBase = neoVersion.split('\\.')[0]
     var replaceProperties = [
         minecraft_version      : mcVersion,
-        minecraft_version_range: "[${mcVersion},)",
+        minecraft_version_range: "[${mcVersion}]",
         neo_version            : neoVersion,
         neo_version_range      : "[${neoBase},)",
         loader_version_range   : mcVersion == '1.21.1' ? '[4,)' : '[7,)',

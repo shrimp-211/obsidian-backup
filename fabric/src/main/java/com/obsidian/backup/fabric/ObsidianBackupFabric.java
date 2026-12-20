@@ -14,7 +14,6 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.ChatFormatting;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,7 +50,8 @@ public class ObsidianBackupFabric implements DedicatedServerModInitializer {
         LOGGER.info("[Obsidian Backup] Fabric server mod initializing...");
 
         config = ObsidianConfig.load();
-        ipcClient = new IpcClient(config.sidecarSocketPath(), config.authToken(), ipcLogger);
+        ipcClient = new IpcClient(config.sidecarSocketPath(), config.authToken(), ipcLogger,
+            config.connectTimeoutMs(), config.requestTimeoutMs());
 
         // Register commands
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
@@ -62,12 +62,12 @@ public class ObsidianBackupFabric implements DedicatedServerModInitializer {
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             if (config.isEmbedded()) {
                 LOGGER.info("[Obsidian Backup] Embedded engine — no external process");
-                embeddedEngine = EmbeddedBackupEngine.open(java.nio.file.Path.of(server.getServerDirectory().toString()), config);
+                embeddedEngine = EmbeddedBackupEngine.open(McCompat.serverRoot(server), config);
                 scheduler = new BackupScheduler(embeddedEngine, config,
-                    () -> server.saveEverything(true, true, true), LOGGER::info);
+                    () -> McCompat.save(server), LOGGER::info);
             } else {
                 LOGGER.info("[Obsidian Backup] Server started — connecting to Sidecar...");
-                ipcClient.connect();
+                ipcClient.connectAsync();
             }
         });
 
@@ -261,9 +261,9 @@ public class ObsidianBackupFabric implements DedicatedServerModInitializer {
 
     private int executeBackup(CommandSourceStack src, String tag, boolean incremental) {
         sendInfo(src, incremental ? "启动增量备份..." : "启动全量备份...");
+        McCompat.save(src.getServer());
         if (config.isEmbedded()) {
             // Embedded engine — run on a background thread so the main tick isn't blocked.
-            src.getServer().saveEverything(true, true, true);
             new Thread(() -> {
                 try {
                     var result = embeddedEngine.backup(tag, incremental);
@@ -310,7 +310,7 @@ public class ObsidianBackupFabric implements DedicatedServerModInitializer {
         ipcClient.sendRequest(IpcProtocol.OpCode.RESTORE, IpcProtocol.paramsRestore(sid, filePath, chunkCoord),
             resp -> {
                 if ("ok".equals(resp.status)) {
-                    sendSuccess(src, "沙箱恢复完成，已通过原子切换覆盖到目标位置");
+                    sendSuccess(src, "Sidecar 已处理恢复请求，请核对恢复文件和服务日志");
                 } else {
                     sendError(src, "恢复失败: " + (resp.message != null ? resp.message : "未知错误"));
                 }

@@ -41,6 +41,12 @@ public final class SnapshotSigner {
         Files.createDirectories(keysDir);
 
         if (Files.exists(keyPath)) {
+            // Older Rust installations use a raw seed at the Java PKCS#8 path.
+            // Do not rotate or convert it. Keep the original snapshot identity intact.
+            if (Files.size(keyPath) == 32) {
+                throw new IOException("Raw Sidecar key at " + keyPath +
+                    ". Keep this key and set obsidian.storage_root to a separate Java repository.");
+            }
             byte[] raw = Files.readAllBytes(keyPath);
             try {
                 KeyFactory kf = KeyFactory.getInstance("Ed25519");

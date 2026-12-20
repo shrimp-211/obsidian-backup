@@ -12,7 +12,7 @@ import java.util.*;
  */
 public final class IpcProtocol {
 
-    public static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    public static final Gson GSON = new Gson();
 
     /** IPC operation codes matching the Sidecar's op dispatch table. */
     public enum OpCode {
@@ -49,7 +49,7 @@ public final class IpcProtocol {
         public Request() {}
 
         public Request(String op, Map<String, Object> params) {
-            this.tx_id = UUID.randomUUID().toString().substring(0, 8);
+            this.tx_id = UUID.randomUUID().toString();
             this.op = op;
             this.params = paramsToJson(params);
         }

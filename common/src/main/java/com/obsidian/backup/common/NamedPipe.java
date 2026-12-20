@@ -31,7 +31,7 @@ public final class NamedPipe {
             0,
             null,
             WinNT.OPEN_EXISTING,
-            WinNT.FILE_FLAG_OVERLAPPED,
+            0, // Synchronous ReadFile and WriteFile, with no OVERLAPPED pointer.
             null
         );
         if (handle == null || WinBase.INVALID_HANDLE_VALUE.equals(handle)) {
@@ -46,11 +46,7 @@ public final class NamedPipe {
 
     /** Convert a logical address into a valid pipe name segment. */
     private static String sanitize(String name) {
-        StringBuilder sb = new StringBuilder();
-        for (char c : name.toCharArray()) {
-            sb.append(Character.isLetterOrDigit(c) || c == '-' || c == '_' ? c : '-');
-        }
-        return sb.toString();
+        return name.replaceAll("[^A-Za-z0-9_-]", "-");
     }
 
     public static final class PipeConnection implements AutoCloseable {
@@ -68,7 +64,7 @@ public final class NamedPipe {
             if (!closed) {
                 closed = true;
                 try { input.close(); } catch (IOException ignored) {}
-                try { output.close(); } catch (IOException ignored) {}
+                // Both streams share one native handle. Close it exactly once.
             }
         }
     }
@@ -131,15 +127,11 @@ public final class NamedPipe {
             System.arraycopy(b, off, buf, 0, len);
             IntByReference written = new IntByReference();
             boolean ok = Kernel32.INSTANCE.WriteFile(handle, buf, len, written, null);
-            if (!ok) {
+            if (!ok || written.getValue() != len) {
                 throw new IOException("Named pipe write failed (error "
                     + Kernel32.INSTANCE.GetLastError() + ")");
             }
         }
 
-        @Override
-        public void close() {
-            Kernel32.INSTANCE.CloseHandle(handle);
-        }
     }
 }

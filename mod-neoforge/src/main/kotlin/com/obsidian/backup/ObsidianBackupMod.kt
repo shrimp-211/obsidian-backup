@@ -4,9 +4,8 @@ import com.obsidian.backup.command.ObsidianCommandRoot
 import com.obsidian.backup.common.BackupScheduler
 import com.obsidian.backup.common.ObsidianConfig
 import com.obsidian.backup.common.EmbeddedBackupEngine
-import com.obsidian.backup.config.ModConfig
 import com.obsidian.backup.hook.BackupHooks
-import com.obsidian.backup.ipc.IpcClient
+import com.obsidian.backup.common.IpcClient
 import com.obsidian.backup.ui.BossBarIndicator
 import com.obsidian.backup.ui.ChatRenderer
 import com.mojang.logging.LogUtils
@@ -36,11 +35,14 @@ class ObsidianBackupMod(
         lateinit var instance: ObsidianBackupMod
             private set
 
-        val SIDECAR_SOCKET_PATH = ".obsidian/ipc/obsidian.sock"
     }
 
-    val config: ModConfig = ModConfig.load()
-    val ipcClient: IpcClient = IpcClient(config)
+    val config: ObsidianConfig = ObsidianConfig.load()
+    val ipcClient = IpcClient(config.sidecarSocketPath(), config.authToken(), object : IpcClient.Logger {
+        override fun info(msg: String, vararg args: Any?) { LOGGER.info(msg, *args) }
+        override fun warn(msg: String, vararg args: Any?) { LOGGER.warn(msg, *args) }
+        override fun error(msg: String, vararg args: Any?) { LOGGER.error(msg, *args) }
+    }, config.connectTimeoutMs(), config.requestTimeoutMs())
     var embeddedEngine: EmbeddedBackupEngine? = null
     private var scheduler: BackupScheduler? = null
     val chatRenderer: ChatRenderer = ChatRenderer()
@@ -54,7 +56,7 @@ class ObsidianBackupMod(
     }
 
     private fun commonSetup(event: FMLCommonSetupEvent) {
-        LOGGER.info("[Obsidian Backup] Initializing Sidecar Bridge on UDS: {}", config.sidecarSocketPath)
+        LOGGER.info("[Obsidian Backup] Initializing Sidecar Bridge on UDS: {}", config.sidecarSocketPath())
     }
 
     private fun serverSetup(event: FMLDedicatedServerSetupEvent) {
@@ -73,17 +75,16 @@ class ObsidianBackupMod(
     }
 
     private fun onServerStarted(event: ServerStartedEvent) {
-        if (config.embeddedEngine) {
+        if (config.isEmbedded) {
             LOGGER.info("[Obsidian Backup] Embedded engine — no external process")
-            val settings = ObsidianConfig.load()
-            val engine = EmbeddedBackupEngine.open(event.server.serverDirectory, settings)
+            val engine = EmbeddedBackupEngine.open(event.server.serverDirectory, config)
             embeddedEngine = engine
-            scheduler = BackupScheduler(engine, settings, {
+            scheduler = BackupScheduler(engine, config, {
                 event.server.saveEverything(true, true, true)
             }, { LOGGER.info(it) })
         } else {
             LOGGER.info("[Obsidian Backup] Connecting to Sidecar daemon...")
-            ipcClient.connect()
+            ipcClient.connectAsync()
         }
         hooks.onServerStart(event.server)
     }
@@ -92,7 +93,7 @@ class ObsidianBackupMod(
         LOGGER.info("[Obsidian Backup] Server stopping — draining pending transactions...")
         scheduler?.close()
         scheduler = null
-        ipcClient.disconnect()
+        ipcClient.close()
     }
 
     private fun onServerStopped(event: ServerStoppedEvent) {

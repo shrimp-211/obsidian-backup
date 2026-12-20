@@ -1,7 +1,5 @@
-plugins {
-    id 'java-library'
-    id 'maven-publish'
-}
+apply plugin: 'java-library'
+apply plugin: 'maven-publish'
 
 apply from: rootProject.file('versions.gradle')
 def v = versions()

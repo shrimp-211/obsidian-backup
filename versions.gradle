@@ -3,7 +3,7 @@
 ext.versions = { ->
     def v = new LinkedHashMap(project.ext.mcSpec)
     v.fabric_api = "${v.fabric_api}+${project.mc}"
-    v.paper_api = "${project.mc}-R0.1-SNAPSHOT"
+    v.paper_api = v.paper_api ?: "${project.mc}-R0.1-SNAPSHOT"
     v.bukkit_api = project.mc.tokenize('.').take(2).join('.')
     v.compat = v.compat ?: '1.21.1'
     return v

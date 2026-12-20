@@ -60,7 +60,7 @@ class ChatRenderer {
             .append(Component.literal(level).withStyle(color))
     }
 
-    fun queueStatus(status: com.obsidian.backup.ipc.IpcProtocol.QueueStatus): MutableComponent {
+    fun queueStatus(status: com.obsidian.backup.common.IpcProtocol.QueueStatus): MutableComponent {
         val sb = StringBuilder()
         sb.append("[Scanner] ──(${status.scanner} 块)──► ")
         sb.append("[Chunk] ──(${status.chunk} 块)──► ")
@@ -168,7 +168,7 @@ class ChatRenderer {
      * Builds a formatted chat line for the /obsidian status output,
      * mirroring the layout specified in mainidea.md.
      */
-    fun renderFullStatus(status: com.obsidian.backup.ipc.IpcProtocol.StatusData): List<MutableComponent> {
+    fun renderFullStatus(status: com.obsidian.backup.common.IpcProtocol.StatusData): List<MutableComponent> {
         return listOf(
             statusHeader(),
             Component.literal(""),

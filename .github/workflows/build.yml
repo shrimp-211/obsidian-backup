@@ -1,6 +1,7 @@
 name: Build & Test
 
 on:
+  workflow_dispatch:
   workflow_call:
   push:
     branches: [master, main, develop]
@@ -24,10 +25,11 @@ jobs:
 
   java:
     needs: targets
-    name: MC ${{ matrix.mc }} (${{ matrix.loader }})
+    name: MC ${{ matrix.mc }} (${{ matrix.loader == 'fabric' && 'fabric + bukkit' || matrix.loader }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: 8
       matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
@@ -39,22 +41,33 @@ jobs:
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 21
+          java-version: ${{ matrix.java == 25 && 25 || 21 }}
       - uses: gradle/actions/setup-gradle@v4
       - name: Build and check loader metadata and bytecode
         env:
           MC: ${{ matrix.mc }}
           LOADER: ${{ matrix.loader }}
+          BUILD_DIR: ${{ matrix.build }}
         run: |
-          ./gradlew :common:test ":${LOADER}:build" "-Pmc=$MC" --configure-on-demand --no-daemon
+          tasks=(":$LOADER:build")
+          if [[ "$LOADER" == fabric ]]; then tasks+=(:bukkit:build); fi
+          (cd "$BUILD_DIR" && bash "$GITHUB_WORKSPACE/.github/scripts/gradle-ci.sh" :common:test "${tasks[@]}" "-Pmc=$MC")
           python3 .github/scripts/verify_build.py "$MC" "$LOADER"
+          if [[ "$LOADER" == fabric ]]; then python3 .github/scripts/verify_build.py "$MC" bukkit; fi
       - uses: actions/upload-artifact@v4
         with:
           name: obsidian-backup-${{ matrix.loader }}-${{ matrix.mc }}
           if-no-files-found: error
           path: |
-            ${{ matrix.module }}/build/libs/*.jar
-            !${{ matrix.module }}/build/libs/*-sources.jar
+            ${{ matrix.build }}/${{ matrix.module }}/build/libs/*.jar
+            !${{ matrix.build }}/${{ matrix.module }}/build/libs/*-sources.jar
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.loader == 'fabric'
+        with:
+          name: obsidian-backup-bukkit-${{ matrix.mc }}
+          if-no-files-found: error
+          path: ${{ matrix.build }}/bukkit/build/libs/*.jar
 
   # Common module (version-independent)
   common:
@@ -73,45 +86,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Build common
-        run: ./gradlew :common:build :common:cliJar --configure-on-demand --no-daemon
+        run: bash .github/scripts/gradle-ci.sh :common:build :common:cliJar
 
       - uses: actions/upload-artifact@v4
         with:
           name: obsidian-cli
           if-no-files-found: error
           path: common/build/libs/obsidian-cli.jar
-
-  # Minecraft 26.2 standalone build (Gradle 9 + Java 25; Fabric + Bukkit —
-  # MC 26.x needs no mappings, but ForgeGradle 6 rejects Gradle 9 and
-  # neogradle has no Gradle 9 release, so forge/neoforge 26.2 are excluded).
-  mc26:
-    name: 26.2 (${{ matrix.loader }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        loader: [fabric, bukkit]
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: 'temurin'
-          java-version: 25
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Build ${{ matrix.loader }} (26.2)
-        run: ./gradlew :${{ matrix.loader }}:build --no-daemon
-        working-directory: mc26.2
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: obsidian-backup-${{ matrix.loader }}-26.2
-          if-no-files-found: error
-          path: |
-            mc26.2/${{ matrix.loader }}/build/libs/*.jar
-            !mc26.2/${{ matrix.loader }}/build/libs/*-sources.jar

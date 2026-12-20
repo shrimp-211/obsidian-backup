@@ -9,7 +9,7 @@ import com.mojang.brigadier.context.CommandContext
 import com.obsidian.backup.McCompat
 import com.obsidian.backup.ObsidianBackupMod
 import com.obsidian.backup.hook.BackupHooks
-import com.obsidian.backup.ipc.IpcProtocol
+import com.obsidian.backup.common.IpcProtocol
 import com.obsidian.backup.ui.BossBarIndicator
 import com.obsidian.backup.ui.ChatRenderer
 import net.minecraft.commands.CommandSourceStack
@@ -44,7 +44,7 @@ object ObsidianCommandRoot {
             .requires { src ->
                 McCompat.isOp(src) // OP level 2+ or integrated server
             }
-            .then(Commands.literal("list").requires { ObsidianBackupMod.instance.config.embeddedEngine }
+            .then(Commands.literal("list").requires { ObsidianBackupMod.instance.config.isEmbedded }
                 .executes { ctx ->
                     val engine = ObsidianBackupMod.instance.embeddedEngine!!
                     Thread {
@@ -83,7 +83,7 @@ object ObsidianCommandRoot {
                 val mod = ObsidianBackupMod.instance
                 val source = ctx.source
 
-                if (mod.config.embeddedEngine) {
+                if (mod.config.isEmbedded) {
                     val state = if (mod.embeddedEngine!!.isRunning) "备份中" else "空闲"
                     source.sendSystemMessage(ChatRenderer().info("内置引擎状态: $state"))
                     return@executes 1
@@ -92,12 +92,12 @@ object ObsidianCommandRoot {
                 source.sendSystemMessage(ChatRenderer().info("正在拉取 Sidecar 实时状态..."))
 
                 mod.ipcClient.sendRequest(
-                    op = IpcProtocol.OpCode.STATUS,
-                    params = IpcProtocol.Params.status()
+                    IpcProtocol.OpCode.STATUS,
+                    IpcProtocol.paramsStatus()
                 ) { response ->
                     if (response.status == "ok" && response.data != null) {
                         try {
-                            val statusData = IpcProtocol.parseStatusData(response.data)
+                            val statusData = IpcProtocol.StatusData.fromJson(response.data)
                             val lines = ChatRenderer().renderFullStatus(statusData)
                             lines.forEach { source.sendSystemMessage(it) }
                         } catch (e: Exception) {
@@ -132,7 +132,7 @@ object ObsidianCommandRoot {
         val mod = ObsidianBackupMod.instance
         val source = ctx.source
 
-        if (mod.config.embeddedEngine) {
+        if (mod.config.isEmbedded) {
             Thread {
                 try {
                     val files = mod.embeddedEngine!!.top(limit)
@@ -150,8 +150,8 @@ object ObsidianCommandRoot {
         source.sendSystemMessage(ChatRenderer().info("正在分析存储空间..."))
 
         mod.ipcClient.sendRequest(
-            op = IpcProtocol.OpCode.TOP,
-            params = IpcProtocol.Params.top(limit)
+            IpcProtocol.OpCode.TOP,
+            IpcProtocol.paramsTop(limit)
         ) { response ->
             if (response.status == "ok" && response.data != null) {
                 val data = response.data
@@ -187,7 +187,7 @@ object ObsidianCommandRoot {
                 val mod = ObsidianBackupMod.instance
                 val source = ctx.source
 
-                if (mod.config.embeddedEngine) {
+                if (mod.config.isEmbedded) {
                     Thread {
                         try {
                             source.sendSystemMessage(ChatRenderer().info("📊 ${mod.embeddedEngine!!.forecast()}"))
@@ -199,8 +199,8 @@ object ObsidianCommandRoot {
                 }
 
                 mod.ipcClient.sendRequest(
-                    op = IpcProtocol.OpCode.FORECAST,
-                    params = IpcProtocol.Params.forecast()
+                    IpcProtocol.OpCode.FORECAST,
+                    IpcProtocol.paramsForecast()
                 ) { response ->
                     if (response.status == "ok" && response.data != null) {
                         val data = response.data
@@ -250,14 +250,14 @@ object ObsidianCommandRoot {
                         val mod = ObsidianBackupMod.instance
                         val source = ctx.source
 
-                        if (mod.config.embeddedEngine) {
+                        if (mod.config.isEmbedded) {
                             mod.embeddedEngine!!.cancel()
                             source.sendSystemMessage(ChatRenderer().info("已请求取消"))
                             return@executes 1
                         }
                         mod.ipcClient.sendRequest(
-                            op = IpcProtocol.OpCode.CANCEL,
-                            params = emptyMap()
+                            IpcProtocol.OpCode.CANCEL,
+                            emptyMap()
                         ) { response ->
                             if (response.status == "ok") {
                                 source.sendSystemMessage(ChatRenderer().success("备份事务已终止并回滚"))
@@ -288,7 +288,7 @@ object ObsidianCommandRoot {
         // Show BossBar to all ops
         val onlineOps = server.playerList.players
             .filter { McCompat.isOp(it) }
-        if (mod.config.enableBossBarProgress) {
+        if (mod.config.enableBossBar()) {
             mod.bossBarIndicator.showProgress(
                 onlineOps, BossBarIndicator.BackupPhase.SCANNING, 0f,
                 "正在初始化..."
@@ -302,9 +302,9 @@ object ObsidianCommandRoot {
             source.sendSystemMessage(ChatRenderer().info("  标签: $tag"))
         }
 
-        if (mod.config.embeddedEngine) {
+        server.saveEverything(true, true, true)
+        if (mod.config.isEmbedded) {
             val engine = mod.embeddedEngine!!
-            server.saveEverything(true, true, true)
             Thread {
                 try {
                     val result = engine.backup(tag, incremental)
@@ -321,11 +321,8 @@ object ObsidianCommandRoot {
         }
 
         mod.ipcClient.sendRequest(
-            op = IpcProtocol.OpCode.BACKUP,
-            params = IpcProtocol.Params.backup(
-                tag = tag,
-                incremental = incremental
-            )
+            IpcProtocol.OpCode.BACKUP,
+            IpcProtocol.paramsBackup(tag, incremental)
         ) { response ->
             if (response.status == "ok" && response.data != null) {
                 val data = response.data
@@ -414,12 +411,12 @@ object ObsidianCommandRoot {
             "🔄 正在沙箱中准备恢复快照 $snapshotId ($targetDesc)..."
         ))
         source.sendSystemMessage(ChatRenderer().info(
-            "沙箱恢复确保原子切换，不会在线覆写原始目录"
+            "请核对恢复结果和原世界，Sidecar 的替换行为取决于其配置"
         ))
 
         BackupHooks.fireBeforeRestore(server, snapshotId, filePath)
 
-        if (mod.config.embeddedEngine) {
+        if (mod.config.isEmbedded) {
             val engine = mod.embeddedEngine!!
             Thread {
                 try {
@@ -434,12 +431,12 @@ object ObsidianCommandRoot {
         }
 
         mod.ipcClient.sendRequest(
-            op = IpcProtocol.OpCode.RESTORE,
-            params = IpcProtocol.Params.restore(snapshotId, filePath, chunkCoord)
+            IpcProtocol.OpCode.RESTORE,
+            IpcProtocol.paramsRestore(snapshotId, filePath, chunkCoord)
         ) { response ->
             if (response.status == "ok") {
                 source.sendSystemMessage(ChatRenderer().success(
-                    "✅ 沙箱恢复完成。快照 $snapshotId 已通过原子切换覆盖到目标位置"
+                    "Sidecar 已处理快照 $snapshotId 的恢复请求，请核对恢复文件和服务日志"
                 ))
                 BackupHooks.fireAfterRestore(server, snapshotId)
             } else {
@@ -472,7 +469,7 @@ object ObsidianCommandRoot {
         val mod = ObsidianBackupMod.instance
         val source = ctx.source
 
-        if (mod.config.embeddedEngine) {
+        if (mod.config.isEmbedded) {
             Thread {
                 try {
                     val d = mod.embeddedEngine!!.diff(idA, idB)
@@ -491,8 +488,8 @@ object ObsidianCommandRoot {
         source.sendSystemMessage(ChatRenderer().info("正在对比快照 $idA ↔ $idB ..."))
 
         mod.ipcClient.sendRequest(
-            op = IpcProtocol.OpCode.DIFF,
-            params = IpcProtocol.Params.diff(idA, idB)
+            IpcProtocol.OpCode.DIFF,
+            IpcProtocol.paramsDiff(idA, idB)
         ) { response ->
             if (response.status == "ok" && response.data != null) {
                 val data = response.data
@@ -557,8 +554,8 @@ object ObsidianCommandRoot {
         val source = ctx.source
 
         mod.ipcClient.sendRequest(
-            op = IpcProtocol.OpCode.BROWSE,
-            params = IpcProtocol.Params.browse(sid, path)
+            IpcProtocol.OpCode.BROWSE,
+            IpcProtocol.paramsBrowse(sid, path)
         ) { response ->
             if (response.status == "ok" && response.data != null) {
                 val data = response.data
@@ -603,8 +600,8 @@ object ObsidianCommandRoot {
         source.sendSystemMessage(ChatRenderer().info("正在从快照 $sid 克隆世界 '$newName' ..."))
 
         mod.ipcClient.sendRequest(
-            op = IpcProtocol.OpCode.CLONE,
-            params = IpcProtocol.Params.clone(sid, newName)
+            IpcProtocol.OpCode.CLONE,
+            IpcProtocol.paramsClone(sid, newName)
         ) { response ->
             if (response.status == "ok") {
                 source.sendSystemMessage(ChatRenderer().success("世界 '$newName' 已从快照 $sid 克隆完成"))
@@ -638,8 +635,8 @@ object ObsidianCommandRoot {
         source.sendSystemMessage(ChatRenderer().warn("⏪ 正在将近线状态回滚 $duration 之前..."))
 
         mod.ipcClient.sendRequest(
-            op = IpcProtocol.OpCode.ROLLBACK,
-            params = IpcProtocol.Params.rollback(duration)
+            IpcProtocol.OpCode.ROLLBACK,
+            IpcProtocol.paramsRollback(duration)
         ) { response ->
             if (response.status == "ok") {
                 source.sendSystemMessage(ChatRenderer().success("近线闪回完成，已回滚至 $duration 前状态"))
@@ -673,7 +670,7 @@ object ObsidianCommandRoot {
         val action = if (repair) "巡检并修复" else "巡检"
         source.sendSystemMessage(ChatRenderer().info("🔍 正在${action}整仓快照完整性..."))
 
-        if (mod.config.embeddedEngine) {
+        if (mod.config.isEmbedded) {
             Thread {
                 try {
                     val v = mod.embeddedEngine!!.verify()
@@ -688,8 +685,8 @@ object ObsidianCommandRoot {
         }
 
         mod.ipcClient.sendRequest(
-            op = IpcProtocol.OpCode.VERIFY,
-            params = IpcProtocol.Params.verify(repair)
+            IpcProtocol.OpCode.VERIFY,
+            IpcProtocol.paramsVerify(repair)
         ) { response ->
             if (response.status == "ok" && response.data != null) {
                 val data = response.data
@@ -737,8 +734,8 @@ object ObsidianCommandRoot {
         val source = ctx.source
 
         mod.ipcClient.sendRequest(
-            op = IpcProtocol.OpCode.PIN,
-            params = IpcProtocol.Params.pin(sid, days)
+            IpcProtocol.OpCode.PIN,
+            IpcProtocol.paramsPin(sid, days)
         ) { response ->
             if (response.status == "ok") {
                 source.sendSystemMessage(ChatRenderer().success(
@@ -781,7 +778,7 @@ object ObsidianCommandRoot {
         val mod = ObsidianBackupMod.instance
         val source = ctx.source
         source.sendSystemMessage(ChatRenderer().info("正在导出快照归档到 $path ..."))
-        mod.ipcClient.sendRequest(IpcProtocol.OpCode.EXPORT, IpcProtocol.Params.export(path)) { response ->
+        mod.ipcClient.sendRequest(IpcProtocol.OpCode.EXPORT, IpcProtocol.paramsExport(path)) { response ->
             if (response.status == "ok") {
                 source.sendSystemMessage(ChatRenderer().success("快照归档已导出至 $path"))
             } else {
@@ -795,7 +792,7 @@ object ObsidianCommandRoot {
         val mod = ObsidianBackupMod.instance
         val source = ctx.source
         source.sendSystemMessage(ChatRenderer().info("正在从 $path 导入快照归档..."))
-        mod.ipcClient.sendRequest(IpcProtocol.OpCode.IMPORT, IpcProtocol.Params.import(path)) { response ->
+        mod.ipcClient.sendRequest(IpcProtocol.OpCode.IMPORT, IpcProtocol.paramsImport(path)) { response ->
             if (response.status == "ok") {
                 source.sendSystemMessage(ChatRenderer().success("快照归档已从 $path 导入"))
             } else {
@@ -847,7 +844,7 @@ object ObsidianCommandRoot {
         val mod = ObsidianBackupMod.instance
         val source = ctx.source
 
-        if (mod.config.embeddedEngine) {
+        if (mod.config.isEmbedded) {
             source.sendSystemMessage(ChatRenderer().info("内置引擎请在备份机上运行 obsidian-cli.jar pull，详见 README"))
             return 1
         }
@@ -859,8 +856,8 @@ object ObsidianCommandRoot {
         source.sendSystemMessage(ChatRenderer().info("🔁 远程同步: $desc ..."))
 
         mod.ipcClient.sendRequest(
-            op = IpcProtocol.OpCode.REMOTE_SYNC,
-            params = IpcProtocol.Params.remoteSync(action, snapshotId.ifEmpty { null })
+            IpcProtocol.OpCode.REMOTE_SYNC,
+            IpcProtocol.paramsRemoteSync(action, snapshotId.ifEmpty { null })
         ) { response ->
             if (response.status == "ok") {
                 source.sendSystemMessage(ChatRenderer().success(

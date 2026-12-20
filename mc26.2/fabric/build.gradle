@@ -1,24 +1,24 @@
-// Fabric 26.2 (Gradle 9 standalone build) — aligned with the official
+// Fabric 26.x (Gradle 9 standalone build) — aligned with the official
 // Fabric example-mod template (MC 26.x needs no mappings block).
 
 plugins {
-	id 'net.fabricmc.fabric-loom' version '1.17-SNAPSHOT'
+	id 'net.fabricmc.fabric-loom' version '1.20.2'
 	id 'maven-publish'
 }
 
 apply from: rootProject.file('versions.gradle')
 def v = versions()
 
-version = "26.2-${rootProject.mod_version}"
+version = "${project.mc}-${rootProject.mod_version}"
 group = 'com.obsidian.backup'
 
 base {
-	archivesName = 'obsidian-backup-fabric-26.2'
+	archivesName = 'obsidian-backup-fabric'
 }
 
 java {
 	toolchain {
-		languageVersion = JavaLanguageVersion.of(25)
+		languageVersion = JavaLanguageVersion.of(v.java_version)
 	}
 	withSourcesJar()
 	sourceCompatibility = JavaVersion.VERSION_25
@@ -31,7 +31,7 @@ sourceSets {
 		java {
 			srcDirs = [
 				rootProject.file('../fabric/src/main/java'),
-				rootProject.file('../fabric/src/mc-1.21.11/java'),
+				rootProject.file("../fabric/src/mc-${v.compat}/java"),
 			]
 		}
 		resources {
@@ -55,7 +55,7 @@ repositories {
 }
 
 dependencies {
-	minecraft "com.mojang:minecraft:26.2"
+	minecraft "com.mojang:minecraft:${project.mc}"
 	// No mappings block — MC 26.x is not obfuscated.
 
 	implementation "net.fabricmc:fabric-loader:${v.fabric_loader}"
@@ -68,13 +68,12 @@ dependencies {
 
 tasks.withType(JavaCompile).configureEach {
 	options.encoding = 'UTF-8'
-	options.release = 25
+	options.release = v.java_version
 }
 
 processResources {
-    inputs.property('minecraftVersion', project.mc)
-    filesMatching('fabric.mod.json') {
-        expand(version: project.version, minecraftVersion: project.mc,
-            fabricLoader: v.fabric_loader, javaVersion: v.java_version)
-    }
+    def metadata = [version: project.version, minecraftVersion: project.mc,
+                    fabricLoader: v.fabric_loader, javaVersion: v.java_version]
+    inputs.properties(metadata)
+    filesMatching('fabric.mod.json') { expand(metadata) }
 }
