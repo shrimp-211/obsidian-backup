@@ -17,12 +17,12 @@
 
 ## 环境要求
 
-- JDK 21 运行 Gradle 8，1.19.2 至 1.20.4 使用 JDK 17 工具链，26.2 在独立工程中用 JDK 25
+- JDK 21 运行 Gradle 8，1.19.2 至 1.20.4 使用 JDK 17 工具链，26.x 在独立工程中用 JDK 25
 - Gradle 8.x（建议使用仓库内 `./gradlew`）
 
 ## 增加 Minecraft 版本
 
-Gradle 8 工程和 GitHub Actions 共用 [gradle/minecraft.json](gradle/minecraft.json)。每行包含 Java 版本、Fabric Loader 和不带 MC 后缀的 Fabric API 版本。仅对已适配的目标填写 `forge_version` 或 `neoforge_version`。权限接口默认复用 1.21.1 的 `McCompat`，遇到新 API 时指定 `compat` 并提供对应源码。
+两个 Gradle 工程和 GitHub Actions 共用 [gradle/minecraft.json](gradle/minecraft.json)。每行包含 Java 版本、Fabric Loader 和不带 MC 后缀的 Fabric API 版本。仅对已适配的目标填写 `forge_version` 或 `neoforge_version`。权限接口默认复用 1.21.1 的 `McCompat`，遇到新 API 时指定 `compat` 并提供对应源码。
 
 在仓库根目录运行以下命令检查实际产物。检查脚本需要 Python 3.11 或更高版本。
 
@@ -33,16 +33,17 @@ python3 .github/scripts/verify_build.py 1.20.4 bukkit
 python3 .github/scripts/verify_build.py --matrix
 ```
 
-26.2 的依赖仍由 `mc26.2/versions.gradle` 单独管理。
+26.x 在 `mc26.2/` 下运行 Gradle 9，版本表中还要填精确的 `paper_api` 坐标。保留 Gradle 8 构建旧版 Forge 与 NeoForge。Fabric 权限判断、服务器目录及存档调用集中在 `McCompat`。
+
+同一 MC 的 Fabric 与 Bukkit 共用一个 CI 任务，独立检查和上传两个 JAR。出现 Maven Central 限流时，CI 退避后在第二次尝试使用 Google 托管的 Central 镜像，全程最多三次。编译和测试错误直接保留失败状态。
 
 ## 代码风格
 
 - Java：遵循项目现有风格（4 空格缩进、无尾随空格）。
 - Kotlin：遵循 Kotlin 官方风格指南。
 - 新增指令 / IPC 操作码时，必须同步更新：
-  - `common/.../IpcProtocol.java`（Java 端操作码）
-  - `mod-neoforge/.../ipc/IpcProtocol.kt`（Kotlin 端操作码）
-  - Rust 侧 `ipc/server.rs` 的 dispatch 表（在 obsidian-backup_server 仓库）
+  - `common/.../IpcProtocol.java`（Java 和 Kotlin 共用）
+  - Rust 仓库 `sidecar/src/ipc/server.rs` 的 dispatch 表。更新子模块后运行 [Sidecar 联调测试](examples/sidecar/README.md)。
 
 ## 测试
 
@@ -51,5 +52,5 @@ python3 .github/scripts/verify_build.py --matrix
 
 ## 分支模型
 
-- `master` — 主开发分支，保持可构建状态。
+- `main` — 主开发分支，保持可构建状态。
 - `feat/*` / `fix/*` — 功能与修复分支。

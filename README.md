@@ -19,9 +19,10 @@
 | 1.21.1 | 21 | ✅ | ✅ | ✅ | ✅ |
 | 1.21.4、1.21.8 | 21 | ✅ | ✅ | — | — |
 | 1.21.11 | 21 | ✅ | ✅ | — | ✅ |
-| 26.2 | 25 | ✅ | ✅ | — | — |
+| 26.1.2、26.2、26.3 | 25 | ✅ | ✅ | — | — |
+| 26.4、26.4.1 | 25 | ✅ | Alpha | — | — |
 
-表格列出构建目标。Fabric 需要与游戏版本匹配的 Fabric API。MCDR 独立使用 Sidecar，安装和兼容性见 [MCDR 说明](mcdr/README.md)。
+表格列出构建目标。26.x 使用 Java 25，Fabric Loader 至少为 0.20.1。所有 Fabric 版本都要安装匹配的 Fabric API。26.4 和 26.4.1 使用预发布的 Paper API，请先在测试服验证。MCDR 独立使用 Sidecar，安装和兼容性见 [MCDR 说明](mcdr/README.md)。
 
 ---
 
@@ -59,12 +60,12 @@
 ./gradlew :forge:build -Pmc=1.20.1 --configure-on-demand
 ./gradlew :neoforge:build -Pmc=1.21.1 --configure-on-demand
 
-# 26.2 使用独立的 Gradle 9.5.1 和 Java 25
+# 26.x 使用 Gradle 9.9.4 和 Java 25。保留原目录名，不传 -Pmc 时默认 26.2
 cd mc26.2
-./gradlew :fabric:build :bukkit:build
+./gradlew :common:test :fabric:build :bukkit:build -Pmc=26.4.1
 ```
 
-构建产物在对应模块的 `build/libs/` 下。NeoForge 的目录为 `mod-neoforge/`，26.2 的模块位于 `mc26.2/`。安装时跳过以 `-sources.jar` 结尾的源码包。
+构建产物在对应模块的 `build/libs/` 下。NeoForge 的目录为 `mod-neoforge/`，26.x 的模块位于 `mc26.2/`。安装时跳过以 `-sources.jar` 结尾的源码包。
 
 ---
 
@@ -198,7 +199,9 @@ java -jar obsidian-cli.jar restore /data/mc snap_1797720893589 /data/one-file wo
 
 ## 可选 Sidecar 模式
 
-需要 Rust 守护进程时，安装 [obsidian-backup_server](https://github.com/shrimp-211/obsidian-backup_server)，在其说明指定的目录运行，设置 `obsidian.engine=sidecar`、`obsidian.socket` 和与服务一致的强随机 `obsidian.token`。此模式使用本地 IPC。MCDR 仍使用 Sidecar。两套存储格式和远程协议不同，上面的 CLI、定时和拉取功能仅适用于 Java 内置引擎。
+可选的 [Rust 守护进程](https://github.com/shrimp-211/obsidian-backup_server) 固定在 `server/` 子模块。四种加载器共享同一个 UTF-8 客户端。MCDR 继续使用 Sidecar。本地定时、Java CLI 和 SSH 拉取使用内置引擎，无需初始化子模块。
+
+两种引擎的密钥编码、快照和同步协议不同。当前 Rust 版本按文件路径查找最新块，恢复旧快照时可能得到较新内容。生产服需要历史回滚时建议保留 Java 引擎。详见 [Sidecar 部署、密钥隔离和恢复限制](examples/sidecar/README.md)。
 
 ## 📖 文档
 

@@ -1,11 +1,4 @@
-// Minecraft 26.2 standalone build (Gradle 9 + Java 25).
-//
-// 26.2 requires Gradle 9 (loom 1.14+) and Java 25, but ForgeGradle 6 and
-// neogradle 7.1.38 reject Gradle 9 at runtime. This separate build therefore
-// covers only the loaders whose toolchain is Gradle-9 ready: Fabric + Bukkit.
-// The 1.20.1/1.21.1/1.21.11 build (incl. Forge/NeoForge) lives at the repo
-// root and keeps Gradle 8.14.
-
+// Keep the Gradle 9 wrapper separate from ForgeGradle and NeoGradle on Gradle 8.
 pluginManagement {
     repositories {
         mavenLocal()
@@ -15,18 +8,20 @@ pluginManagement {
     }
 }
 
-rootProject.name = 'obsidian-backup-26.2'
+rootProject.name = 'obsidian-backup-26'
+def targets = new groovy.json.JsonSlurper().parse(file('../gradle/minecraft.json'))
+def activeMc = providers.gradleProperty('mc').getOrElse('26.2')
+def spec = targets[activeMc]
+if (spec == null || spec.java_version != 25) {
+    def supported = targets.findAll { key, row -> row.java_version == 25 }.keySet()
+    throw new GradleException("Unsupported -Pmc=${activeMc}. Choose ${supported.join(', ')}. For 1.x run Gradle at the repository root.")
+}
 
-include 'common'
-project(':common').projectDir = file('common')
-
-// MC 26.x is not obfuscated, so no mappings block is needed (loom 1.17+).
-include 'fabric'
-project(':fabric').projectDir = file('fabric')
-
-include 'bukkit'
-project(':bukkit').projectDir = file('bukkit')
+include 'common', 'fabric', 'bukkit'
 
 gradle.beforeProject { project ->
+    project.ext.common_version = '0.2.0'
     project.ext.mod_version = '0.2.0'
+    project.ext.mc = activeMc
+    project.ext.mcSpec = spec
 }

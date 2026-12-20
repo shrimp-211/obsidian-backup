@@ -1,0 +1,9 @@
+// Only used on a CI retry. Preserve repository order and content filters.
+// Leave the loader, Mojang and Paper repositories untouched.
+gradle.beforeProject { project ->
+    project.repositories.withType(MavenArtifactRepository).configureEach { repo ->
+        if (repo.url?.host in ['repo.maven.apache.org', 'repo1.maven.org']) {
+            repo.url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+        }
+    }
+}
