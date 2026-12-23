@@ -8,22 +8,23 @@ website: https://github.com/shrimp-211/obsidian-backup
 load: POSTWORLD
 
 commands:
-  obsidian:
-    description: Obsidian backup and recovery
-    usage: /obsidian
+  obackup:
+    aliases: [ob]
+    description: 查看备份、校验和恢复命令
+    usage: /obackup help
 
 permissions:
   obsidian.admin.monitor:
-    description: Access to /obsidian status, top, forecast, diff, browse
+    description: Access to /obackup status, top, forecast, diff, browse
     default: op
   obsidian.admin.snapshot:
-    description: Access to /obsidian backup, clone, pin, snapshot export/import
+    description: Access to /obackup backup, clone, pin, snapshot export/import
     default: op
   obsidian.admin.restore:
-    description: Access to /obsidian restore, rollback
+    description: Access to /obackup restore, rollback
     default: op
   obsidian.admin.verify:
-    description: Access to /obsidian verify repair
+    description: Access to /obackup verify repair
     default: op
   obsidian.admin.*:
     description: All obsidian permissions

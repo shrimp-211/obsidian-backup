@@ -20,6 +20,28 @@
 - JDK 21 运行 Gradle 8，1.19.2 至 1.20.4 使用 JDK 17 工具链，26.x 在独立工程中用 JDK 25
 - Gradle 8.x（建议使用仓库内 `./gradlew`）
 
+## 自行构建
+
+```bash
+# 独立 CLI 和测试，默认 Java 21，产物 common/build/libs/obsidian-cli.jar
+./gradlew :common:build :common:cliJar --configure-on-demand
+
+# Gradle 8.14 在 JDK 21 上运行。构建 1.19.x 到 1.20.4 还需 JDK 17，可由 Gradle 自动获取。
+# 选择所需版本，例子中的 1.20.4 可换成表中任意 1.x 目标
+./gradlew :fabric:build :bukkit:build -Pmc=1.20.4 --configure-on-demand
+./gradlew :fabric:build :bukkit:build -Pmc=1.21.8 --configure-on-demand
+
+# 其他加载器按上表选择
+./gradlew :forge:build -Pmc=1.20.1 --configure-on-demand
+./gradlew :neoforge:build -Pmc=1.21.1 --configure-on-demand
+
+# 26.x 使用 Gradle 9.9.4 和 Java 25。保留原目录名，不传 -Pmc 时默认 26.2
+cd mc26.2
+./gradlew :common:test :fabric:build :bukkit:build -Pmc=26.4.1
+```
+
+构建产物在对应模块的 `build/libs/` 下。NeoForge 的目录为 `mod-neoforge/`，26.x 的模块位于 `mc26.2/`。安装时跳过以 `-sources.jar` 结尾的源码包。
+
 ## 增加 Minecraft 版本
 
 两个 Gradle 工程和 GitHub Actions 共用 [gradle/minecraft.json](gradle/minecraft.json)。每行包含 Java 版本、Fabric Loader 和不带 MC 后缀的 Fabric API 版本。仅对已适配的目标填写 `forge_version` 或 `neoforge_version`。权限接口默认复用 1.21.1 的 `McCompat`，遇到新 API 时指定 `compat` 并提供对应源码。

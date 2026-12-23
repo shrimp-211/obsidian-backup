@@ -1,5 +1,6 @@
 package com.obsidian.backup.bukkit;
 
+import com.obsidian.backup.common.BackupCommands;
 import com.obsidian.backup.common.BackupScheduler;
 import com.obsidian.backup.common.EmbeddedBackupEngine;
 import com.obsidian.backup.common.IpcClient;
@@ -17,7 +18,7 @@ import java.util.logging.Level;
 /**
  * Bukkit/Paper plugin for Obsidian Backup.
  *
- * Provides the /obsidian command tree using the Bukkit Command API
+ * Provides the /obackup command tree using the Bukkit Command API
  * with TabCompleter support. The IPC protocol is shared via the common module.
  */
 public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor, TabCompleter {
@@ -45,7 +46,7 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
             config.connectTimeoutMs(), config.requestTimeoutMs());
 
         // Register command
-        var cmd = getCommand("obsidian");
+        var cmd = getCommand(BackupCommands.NAME);
         if (cmd != null) {
             cmd.setExecutor(this);
             cmd.setTabCompleter(this);
@@ -82,15 +83,8 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
     @Override
     public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command,
                               @NotNull String label, String[] args) {
-        if (args.length == 0) {
-            sender.sendMessage(ChatColor.GOLD + "Obsidian Backup v" + getDescription().getVersion());
-            sender.sendMessage(ChatColor.GRAY + "/obsidian status - 实时状态诊断，/obsidian list - 最近快照");
-            sender.sendMessage(ChatColor.GRAY + "/obsidian backup [--tag <tag>] [--full] - 启动备份");
-            sender.sendMessage(ChatColor.GRAY + "/obsidian restore <id> [--file <path>] - 恢复快照");
-            sender.sendMessage(ChatColor.GRAY + "/obsidian top [limit] - 存储空间分析");
-            sender.sendMessage(ChatColor.GRAY + "/obsidian diff <a> <b> - 快照差异对比");
-            sender.sendMessage(ChatColor.GRAY + "/obsidian verify [repair] - 完整性巡检");
-            sender.sendMessage(ChatColor.GRAY + "/obsidian forecast - 存储容量预测");
+        if (args.length == 0 || "help".equalsIgnoreCase(args[0])) {
+            for (String line : BackupCommands.help(config.isEmbedded())) send(sender, "&b" + line);
             return true;
         }
 
@@ -175,7 +169,7 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
                 }
             }
             case "restore" -> {
-                if (args.length < 2) { send(sender, "&c用法: /obsidian restore <snapshot_id> [--file <path>]"); break; }
+                if (args.length < 2) { send(sender, "&c用法: /obackup restore <snapshot_id> [--file <path>]"); break; }
                 String sid = args[1];
                 String file = extractArg(args, "--file");
                 String chunk = extractArg(args, "--chunk");
@@ -242,7 +236,7 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
                     resp -> send(sender, "ok".equals(resp.status) ? "&a巡检完成" : "&c巡检失败"));
             }
             case "diff" -> {
-                if (args.length < 3) { send(sender, "&c用法: /obsidian diff <id_a> <id_b>"); break; }
+                if (args.length < 3) { send(sender, "&c用法: /obackup diff <id_a> <id_b>"); break; }
                 if (config.isEmbedded()) {
                     new Thread(() -> {
                         try {
@@ -290,7 +284,7 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
                         }
                     });
             }
-            default -> send(sender, "&c未知子命令: /obsidian " + sub);
+            default -> send(sender, "&c未知子命令 " + sub + "，输入 /obackup help 查看用法");
         }
         return true;
     }
@@ -299,7 +293,9 @@ public class ObsidianBackupPlugin extends JavaPlugin implements CommandExecutor,
     public List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command,
                                        @NotNull String alias, String[] args) {
         if (args.length == 1) {
-            return filter(List.of("status", "list", "backup", "restore", "top", "diff", "verify", "forecast"), args[0]);
+            return filter(config.isEmbedded()
+                ? List.of("help", "status", "list", "backup", "restore", "top", "diff", "verify", "forecast")
+                : List.of("help", "status", "backup", "restore", "top", "diff", "verify", "forecast"), args[0]);
         }
         return switch (args[0].toLowerCase()) {
             case "backup" -> filter(List.of("--tag", "--full", "--cancel"), args[args.length - 1]);

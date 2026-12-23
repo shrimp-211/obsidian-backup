@@ -1,6 +1,8 @@
 package com.obsidian.backup.fabric;
 
+import com.obsidian.backup.common.BackupCommands;
 import com.obsidian.backup.common.BackupScheduler;
+import com.obsidian.backup.common.BrigadierCommands;
 import com.obsidian.backup.common.EmbeddedBackupEngine;
 import com.obsidian.backup.common.IpcClient;
 import com.obsidian.backup.common.IpcProtocol;
@@ -86,7 +88,7 @@ public class ObsidianBackupFabric implements DedicatedServerModInitializer {
     }
 
     private void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
-        var root = literal("obsidian")
+        var root = literal(BackupCommands.NAME)
             .requires(McCompat::isOp)
             .then(literal("list").requires(src -> config.isEmbedded()).executes(ctx -> {
                 var src = ctx.getSource();
@@ -255,7 +257,10 @@ public class ObsidianBackupFabric implements DedicatedServerModInitializer {
                 return 1;
             }));
 
-        dispatcher.register(root);
+        BrigadierCommands.register(dispatcher, root, ctx -> {
+            for (String line : BackupCommands.help(config.isEmbedded())) sendInfo(ctx.getSource(), line);
+            return 1;
+        });
         LOGGER.info("[Fabric] Brigadier command tree registered");
     }
 

@@ -9,6 +9,8 @@ import com.mojang.brigadier.context.CommandContext
 import com.obsidian.backup.McCompat
 import com.obsidian.backup.ObsidianBackupMod
 import com.obsidian.backup.hook.BackupHooks
+import com.obsidian.backup.common.BackupCommands
+import com.obsidian.backup.common.BrigadierCommands
 import com.obsidian.backup.common.IpcProtocol
 import com.obsidian.backup.ui.BossBarIndicator
 import com.obsidian.backup.ui.ChatRenderer
@@ -18,29 +20,29 @@ import net.minecraft.commands.SharedSuggestionProvider
 import net.minecraft.network.chat.Component
 
 /**
- * Root command registration for the /obsidian command tree.
+ * Root command registration for the /obackup command tree.
  *
  * Implements all commands specified in the Obsidian Backup design document:
- *   /obsidian status
- *   /obsidian top [limit]
- *   /obsidian forecast
- *   /obsidian backup [--tag <tag>] [--incremental]
- *   /obsidian restore <snapshot_id> [--file <path>|--chunk <coord>]
- *   /obsidian diff <id_a> <id_b>
- *   /obsidian browse <snapshot_id> [path]
- *   /obsidian clone <snapshot_id> <new_name>
- *   /obsidian rollback --duration <1m>
- *   /obsidian verify [repair]
- *   /obsidian pin <snapshot_id> --days <count>
- *   /obsidian snapshot export <path>
- *   /obsidian snapshot import <path>
+ *   /obackup status
+ *   /obackup top [limit]
+ *   /obackup forecast
+ *   /obackup backup [--tag <tag>] [--full]
+ *   /obackup restore <snapshot_id> [--file <path>|--chunk <coord>]
+ *   /obackup diff <id_a> <id_b>
+ *   /obackup browse <snapshot_id> [path]
+ *   /obackup clone <snapshot_id> <new_name>
+ *   /obackup rollback --duration <1m>
+ *   /obackup verify [repair]
+ *   /obackup pin <snapshot_id> --days <count>
+ *   /obackup snapshot export <path>
+ *   /obackup snapshot import <path>
  */
 object ObsidianCommandRoot {
 
     private const val PERMISSION_PREFIX = "obsidian.admin"
 
     fun register(dispatcher: CommandDispatcher<CommandSourceStack>) {
-        val root = Commands.literal("obsidian")
+        val root = Commands.literal(BackupCommands.NAME)
             .requires { src ->
                 McCompat.isOp(src) // OP level 2+ or integrated server
             }
@@ -71,11 +73,17 @@ object ObsidianCommandRoot {
             .then(snapshotCommand())
             .then(remoteSyncCommand())
 
-        dispatcher.register(root)
+        BrigadierCommands.register(dispatcher, root) { ctx ->
+            val renderer = ChatRenderer()
+            BackupCommands.help(ObsidianBackupMod.instance.config.isEmbedded).forEach {
+                ctx.source.sendSystemMessage(renderer.info(it))
+            }
+            1
+        }
     }
 
     // =========================================================================
-    // /obsidian status
+    // /obackup status
     // =========================================================================
     private fun statusCommand(): LiteralArgumentBuilder<CommandSourceStack> {
         return Commands.literal("status")
@@ -114,7 +122,7 @@ object ObsidianCommandRoot {
     }
 
     // =========================================================================
-    // /obsidian top [limit]
+    // /obackup top [limit]
     // =========================================================================
     private fun topCommand(): LiteralArgumentBuilder<CommandSourceStack> {
         return Commands.literal("top")
@@ -179,7 +187,7 @@ object ObsidianCommandRoot {
     }
 
     // =========================================================================
-    // /obsidian forecast
+    // /obackup forecast
     // =========================================================================
     private fun forecastCommand(): LiteralArgumentBuilder<CommandSourceStack> {
         return Commands.literal("forecast")
@@ -224,7 +232,7 @@ object ObsidianCommandRoot {
     }
 
     // =========================================================================
-    // /obsidian backup [--tag <tag>] [--incremental]
+    // /obackup backup [--tag <tag>] [--full]
     // =========================================================================
     private fun backupCommand(): LiteralArgumentBuilder<CommandSourceStack> {
         return Commands.literal("backup")
@@ -353,7 +361,7 @@ object ObsidianCommandRoot {
     }
 
     // =========================================================================
-    // /obsidian restore <id> [--file <path>|--chunk <coord>]
+    // /obackup restore <id> [--file <path>|--chunk <coord>]
     // =========================================================================
     private fun restoreCommand(): LiteralArgumentBuilder<CommandSourceStack> {
         return Commands.literal("restore")
@@ -449,7 +457,7 @@ object ObsidianCommandRoot {
     }
 
     // =========================================================================
-    // /obsidian diff <id_a> <id_b>
+    // /obackup diff <id_a> <id_b>
     // =========================================================================
     private fun diffCommand(): LiteralArgumentBuilder<CommandSourceStack> {
         return Commands.literal("diff")
@@ -529,7 +537,7 @@ object ObsidianCommandRoot {
     }
 
     // =========================================================================
-    // /obsidian browse <snapshot_id> [path]
+    // /obackup browse <snapshot_id> [path]
     // =========================================================================
     private fun browseCommand(): LiteralArgumentBuilder<CommandSourceStack> {
         return Commands.literal("browse")
@@ -577,7 +585,7 @@ object ObsidianCommandRoot {
     }
 
     // =========================================================================
-    // /obsidian clone <snapshot_id> <new_name>
+    // /obackup clone <snapshot_id> <new_name>
     // =========================================================================
     private fun cloneCommand(): LiteralArgumentBuilder<CommandSourceStack> {
         return Commands.literal("clone")
@@ -613,7 +621,7 @@ object ObsidianCommandRoot {
     }
 
     // =========================================================================
-    // /obsidian rollback --duration <duration>
+    // /obackup rollback --duration <duration>
     // =========================================================================
     private fun rollbackCommand(): LiteralArgumentBuilder<CommandSourceStack> {
         return Commands.literal("rollback")
@@ -648,7 +656,7 @@ object ObsidianCommandRoot {
     }
 
     // =========================================================================
-    // /obsidian verify [repair]
+    // /obackup verify [repair]
     // =========================================================================
     private fun verifyCommand(): LiteralArgumentBuilder<CommandSourceStack> {
         return Commands.literal("verify")
@@ -701,7 +709,7 @@ object ObsidianCommandRoot {
                 ))
                 if (corrupted > 0 && !repair) {
                     source.sendSystemMessage(ChatRenderer().warn(
-                        "发现 $corrupted 个损坏快照。使用 /obsidian verify repair 尝试纠删码修复"
+                        "发现 $corrupted 个损坏快照。使用 /obackup verify repair 尝试纠删码修复"
                     ))
                 }
             }
@@ -710,7 +718,7 @@ object ObsidianCommandRoot {
     }
 
     // =========================================================================
-    // /obsidian pin <snapshot_id> --days <count>
+    // /obackup pin <snapshot_id> --days <count>
     // =========================================================================
     private fun pinCommand(): LiteralArgumentBuilder<CommandSourceStack> {
         return Commands.literal("pin")
@@ -749,8 +757,8 @@ object ObsidianCommandRoot {
     }
 
     // =========================================================================
-    // /obsidian snapshot export <path>
-    // /obsidian snapshot import <path>
+    // /obackup snapshot export <path>
+    // /obackup snapshot import <path>
     // =========================================================================
     private fun snapshotCommand(): LiteralArgumentBuilder<CommandSourceStack> {
         return Commands.literal("snapshot")
@@ -803,7 +811,7 @@ object ObsidianCommandRoot {
     }
 
     // =========================================================================
-    // /obsidian remote-sync push|pull <snapshot_id> | serve
+    // /obackup remote-sync push|pull <snapshot_id> | serve
     // 远程同步：MC 服务端与备份服务端之间互传快照。
     // 两端均可作为主动发送方——拥有公网 IP 的一方运行 serve（监听），
     // 另一方执行 push / pull（主动连接）。

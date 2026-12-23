@@ -71,7 +71,7 @@ class ObsidianBackupMod(
 
     private fun onRegisterCommands(event: RegisterCommandsEvent) {
         ObsidianCommandRoot.register(event.dispatcher)
-        LOGGER.info("[Obsidian Backup] Brigadier command tree registered (/obsidian ...)")
+        LOGGER.info("[Obsidian Backup] Brigadier command tree registered (/obackup ...)")
     }
 
     private fun onServerStarted(event: ServerStartedEvent) {

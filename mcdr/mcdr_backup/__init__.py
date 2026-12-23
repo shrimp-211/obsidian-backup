@@ -1,23 +1,8 @@
 # -*- coding: utf-8 -*-
 """Obsidian Backup — MCDReforged plugin.
 
-Bridges MCDR to the Obsidian Sidecar daemon over UDS IPC, exposing the full
-feature set as `!!backup` commands:
-
-    !!backup [--tag <t>] [--full] [--cancel]   manual backup / cancel
-    !!status                                   pipeline status
-    !!restore <id> [--file <p>|--chunk <c>]    restore a snapshot
-    !!verify [repair]                          integrity check + RS repair
-    !!top [limit]                              storage heat-map
-    !!diff <a> <b>                             snapshot diff
-    !!forecast                                 capacity forecast
-    !!pin <id> --days <n>                      WORM pin
-    !!clone <id> <name>                        clone a world
-    !!rollback --duration <d>                  near-line rollback
-    !!snapshot export|import <p>               archive export / import
-    !!remote-sync push|pull <id> | serve       peer sync (public-IP side)
-
-Plus optional interval-based auto-backup with a retention policy.
+Use !!obackup or !!ob to see the commands. Legacy !!backup, !!status,
+and related standalone commands are also accepted.
 """
 
 import json
@@ -60,6 +45,7 @@ DEFAULT_CONFIG = {
 
 CONFIG_FILE = "config.json"
 HISTORY_FILE = "backup_history.json"
+_data_folder = None
 
 _config = dict(DEFAULT_CONFIG)
 _scheduler = None
@@ -99,7 +85,7 @@ def _fmt_bytes(n):
 
 
 def _reply(src: CommandSource, text) -> None:
-    src.reply(RText(text))
+    src.reply(text if isinstance(text, (RText, RTextList)) else RText(text))
 
 
 def _ok(src, msg) -> None:
@@ -303,7 +289,8 @@ def _run_op(src: CommandSource, op: str, params: dict, ok_msg: str):
 # =========================================================================
 
 def _history_path() -> str:
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), HISTORY_FILE)
+    # Packed .mcdr files are read-only. Keep runtime data in MCDR’s plugin folder.
+    return os.path.join(_data_folder, HISTORY_FILE)
 
 
 def _load_history() -> list:
@@ -368,7 +355,7 @@ class _AutoBackupScheduler:
     def _tick(self) -> None:
         if self._stopped:
             return
-        self.server.execute("!!backup --tag {0}".format(_config["auto_backup_tag_prefix"]))
+        self.server.execute_command("!!obackup backup --tag {0}".format(_config["auto_backup_tag_prefix"]))
         self._schedule()
 
 
@@ -376,18 +363,31 @@ class _AutoBackupScheduler:
 # Command registration
 # =========================================================================
 
+def _show_help(src, ctx):
+    src.reply(HELP_TEXT)
+
+
 def register_commands(server: PluginServerInterface) -> None:
-    # !!backup
-    server.register_command(
-        Literal("!!backup")
+    root = Literal(["!!obackup", "!!ob"]).runs(_show_help)
+    root.then(Literal("help").runs(_show_help))
+    _register_actions(root.then, "")
+    server.register_command(root)
+    # Keep existing MCDR scripts and standalone commands working.
+    _register_actions(server.register_command, "!!")
+
+
+def _register_actions(register, prefix):
+    register(
+        Literal(prefix + "backup")
+        .then(Literal("help").runs(_show_help))
         .then(Literal("--tag").then(GreedyText("tag").runs(cmd_backup)))
-        .then(Literal("--full").runs(cmd_backup))
+        .then(Literal("--full").runs(lambda s, c: cmd_backup(s, {"full": True})))
         .then(Literal("--cancel").runs(lambda s, c: cmd_backup(s, {"cancel": True})))
         .runs(cmd_backup)
     )
-    server.register_command(Literal("!!status").runs(cmd_status))
-    server.register_command(
-        Literal("!!restore")
+    register(Literal(prefix + "status").runs(cmd_status))
+    register(
+        Literal(prefix + "restore")
         .then(
             Text("id")
             .then(Literal("--file").then(GreedyText("path").runs(cmd_restore)))
@@ -395,35 +395,35 @@ def register_commands(server: PluginServerInterface) -> None:
             .runs(cmd_restore)
         )
     )
-    server.register_command(
-        Literal("!!verify")
+    register(
+        Literal(prefix + "verify")
         .then(Literal("repair").runs(lambda s, c: cmd_verify(s, {"repair": True})))
         .runs(lambda s, c: cmd_verify(s, {"repair": False}))
     )
-    server.register_command(
-        Literal("!!top")
+    register(
+        Literal(prefix + "top")
         .then(Integer("limit").runs(cmd_top))
         .runs(cmd_top)
     )
-    server.register_command(
-        Literal("!!diff")
+    register(
+        Literal(prefix + "diff")
         .then(Text("a").then(Text("b").runs(cmd_diff)))
     )
-    server.register_command(Literal("!!forecast").runs(cmd_forecast))
-    server.register_command(
-        Literal("!!pin")
+    register(Literal(prefix + "forecast").runs(cmd_forecast))
+    register(
+        Literal(prefix + "pin")
         .then(Text("id").then(Literal("--days").then(Integer("days").runs(cmd_pin))))
     )
-    server.register_command(
-        Literal("!!clone")
+    register(
+        Literal(prefix + "clone")
         .then(Text("id").then(Text("name").runs(cmd_clone)))
     )
-    server.register_command(
-        Literal("!!rollback")
+    register(
+        Literal(prefix + "rollback")
         .then(Literal("--duration").then(GreedyText("duration").runs(cmd_rollback)))
     )
-    server.register_command(
-        Literal("!!snapshot")
+    register(
+        Literal(prefix + "snapshot")
         .then(
             Literal("export").then(
                 GreedyText("path").runs(
@@ -439,8 +439,8 @@ def register_commands(server: PluginServerInterface) -> None:
             )
         )
     )
-    server.register_command(
-        Literal("!!remote-sync")
+    register(
+        Literal(prefix + "remote-sync")
         .then(
             Literal("push").then(
                 Text("id").runs(
@@ -464,27 +464,20 @@ def register_commands(server: PluginServerInterface) -> None:
 
 
 HELP_TEXT = RTextList(
-    RText("Obsidian Backup (MCDR) 指令:\n", RColor.gold),
-    RText("!!backup [--tag <t>] [--full] [--cancel]  手动备份/取消\n", RColor.white),
-    RText("!!status                                 流水线状态\n"),
-    RText("!!restore <id> [--file <p>|--chunk <c>]  恢复快照\n"),
-    RText("!!verify [repair]                        完整性巡检 + RS 自愈\n"),
-    RText("!!top [limit]                            存储热力图\n"),
-    RText("!!diff <a> <b>                           快照差异\n"),
-    RText("!!forecast                               容量预测\n"),
-    RText("!!pin <id> --days <n>                    WORM 锁定\n"),
-    RText("!!clone <id> <name>                      世界克隆\n"),
-    RText("!!rollback --duration <d>                近线回滚\n"),
-    RText("!!snapshot export|import <p>             归档导出/导入\n"),
-    RText("!!remote-sync push|pull <id> | serve     远程同步\n"),
+    RText("Obsidian Backup  |  !!obackup 可简写为 !!ob\n", RColor.gold),
+    RText("!!ob backup  立即备份，记下返回的快照 ID\n"),
+    RText("!!ob backup --tag before-update  给备份加标签\n"),
+    RText("!!ob status  查看状态    !!ob backup --cancel  请求取消\n"),
+    RText("!!ob verify  检查备份    !!ob top  查看大文件\n"),
+    RText("!!ob restore <ID>  历史恢复可能得到较新的文件，请先在测试服核对", RColor.yellow),
 )
 
 
 def on_load(server: PluginServerInterface, prev_module):
-    global _config, _scheduler
+    global _config, _scheduler, _data_folder
+    _data_folder = server.get_data_folder()
     _config = server.load_config_simple(CONFIG_FILE, default_config=DEFAULT_CONFIG)
-    server.register_help_message("!!backup", RText("Obsidian 备份系统 (全功能)"))
-    server.register_command(Literal("!!backup help").runs(lambda s, c: _reply(s, HELP_TEXT)))
+    server.register_help_message("!!obackup", RText("查看 Obsidian Backup 命令，也可输入 !!ob"))
     register_commands(server)
     if bool(_config["auto_backup_enabled"]):
         _scheduler = _AutoBackupScheduler(server)

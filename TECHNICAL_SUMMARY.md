@@ -230,31 +230,33 @@ fn validate_safe_path(base: &Path, user_path: &str) -> Result<PathBuf> {
 |------|------|
 | `ObsidianBackupMod.kt` | 主入口，UDS 连接生命周期，server tick 轮询 IPC |
 | `command/ObsidianCommandRoot.kt` | **12 条 Brigadier 指令树**（最完整） |
-| `ipc/IpcClient.kt` | UDS IPC 客户端（AtomicBoolean 版） |
-| `ipc/IpcProtocol.kt` | 12 操作码 + 请求/响应模型 |
+| `common/IpcClient.java` | 四种加载器共用的 IPC 客户端 |
+| `common/IpcProtocol.java` | 操作码与请求和响应模型 |
 | `hook/BackupHooks.kt` | 5 个 Forge 事件（Before/After/Failed/Restore） |
 | `ui/BossBarIndicator.kt` | BossBar 进度（固定 UUID 复用，无泄漏） |
 | `ui/ChatRenderer.kt` | 富文本渲染（status/top/diff） |
 
-**完整指令矩阵**（NeoForge 独占）：
+以下是 NeoForge 的命令。主命令 `/obackup` 可以简写为 `/ob`。部分高级功能仅适用于 Sidecar。
 ```
-/obsidian status            # 流水线实时状态诊断
-/obsidian top [limit]       # 存储热力图 TOP
-/obsidian forecast          # 存储容量预测
-/obsidian backup [--tag] [--full|--cancel]
-/obsidian restore <id> [--file <path>|--chunk <coord>]
-/obsidian diff <a> <b>      # 快照差异对比
-/obsidian browse <id> [path]
-/obsidian clone <id> <name>
-/obsidian rollback --duration <1m>
-/obsidian verify [repair]
-/obsidian pin <id> --days <n>
-/obsidian snapshot export|import <path>
+/obackup help              # 查看帮助
+/obackup list              # 最近的备份（内置引擎）
+/obackup status            # 流水线实时状态诊断
+/obackup top [limit]       # 存储热力图 TOP
+/obackup forecast          # 存储容量预测
+/obackup backup [--tag <tag>|--full|--cancel]
+/obackup restore <id> [--file <path>|--chunk <coord>]
+/obackup diff <a> <b>      # 快照差异对比
+/obackup browse <id> [path]
+/obackup clone <id> <name>
+/obackup rollback --duration <1m>
+/obackup verify [repair]
+/obackup pin <id> --days <n>
+/obackup snapshot export|import <path>
 ```
 
 ### 6.2 Fabric / Forge / Bukkit — 精简版
 
-三者在 common 模块基础上实现**核心指令子集**（status/backup/restore/top/diff/verify/forecast/cancel），保持各平台 API 原生风格：
+三者在 common 模块基础上实现核心命令（help、status、backup、list、restore、top、verify、forecast），保持各平台 API 原生风格：
 
 | 加载器 | 指令注册方式 | 事件系统 |
 |--------|-------------|---------|
@@ -327,7 +329,7 @@ gradle :fabric:build :bukkit:build -Pmc=1.20.1
 #   b. 将 mod/plugin jar 放入 mods/plugins 目录
 #   c. 首次启动 Sidecar：obsidian-sidecar --server-root /path/to/server
 #   d. 启动游戏服务端，mod 自动连接 UDS
-#   e. 游戏内执行 /obsidian backup
+#   e. 游戏内执行 /obackup backup
 ```
 
 ### Sidecar 启动参数

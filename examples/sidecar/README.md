@@ -46,7 +46,7 @@
      --socket .obsidian/ipc/obsidian.sock
    ```
 
-4. 启动测试服，执行 `/obsidian status` 和 `/obsidian backup`。用独立的测试世界验证恢复，逐文件检查 `.obsidian/sandbox/restore_*`。发生超时先查看服务日志。客户端断线后会重连，未自动重发先前的命令。
+4. 启动测试服，执行 `/obackup status` 和 `/obackup backup`。用独立的测试世界验证恢复，逐文件检查 `.obsidian/sandbox/restore_*`。发生超时先查看服务日志。客户端断线后会重连，未自动重发先前的命令。
 
 ## 可重复的联调测试
 

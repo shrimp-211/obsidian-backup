@@ -1,6 +1,8 @@
 package com.obsidian.backup.forge;
 
+import com.obsidian.backup.common.BackupCommands;
 import com.obsidian.backup.common.BackupScheduler;
+import com.obsidian.backup.common.BrigadierCommands;
 import com.obsidian.backup.common.EmbeddedBackupEngine;
 import com.obsidian.backup.common.IpcClient;
 import com.obsidian.backup.common.IpcProtocol;
@@ -102,7 +104,7 @@ public class ObsidianBackupForge {
     }
 
     private void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
-        var root = literal("obsidian")
+        var root = literal(BackupCommands.NAME)
             .requires(McCompat::isOp)
             .then(literal("list").requires(src -> config.isEmbedded()).executes(ctx -> {
                 var src = ctx.getSource();
@@ -134,7 +136,10 @@ public class ObsidianBackupForge {
                 .then(literal("repair").executes(ctx -> doVerify(ctx.getSource(), true))))
             .then(literal("forecast").executes(ctx -> doForecast(ctx.getSource())));
 
-        dispatcher.register(root);
+        BrigadierCommands.register(dispatcher, root, ctx -> {
+            for (String line : BackupCommands.help(config.isEmbedded())) sendInfo(ctx.getSource(), line);
+            return 1;
+        });
     }
 
     private int doStatus(CommandSourceStack src) {

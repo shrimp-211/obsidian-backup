@@ -6,7 +6,7 @@ import java.text.NumberFormat
 import java.util.Locale
 
 /**
- * Renders rich text components for all /obsidian command outputs.
+ * Renders rich text components for all /obackup command outputs.
  * Uses Minecraft's Component system for clickable, hoverable text.
  */
 class ChatRenderer {
@@ -103,24 +103,8 @@ class ChatRenderer {
     }
 
     fun actionButtons(): MutableComponent {
-        // NOTE: ClickEvent/HoverEvent were restructured into a codec-based
-        // subclass hierarchy in MC 1.21.2+, so we render these as plain styled
-        // text (no click interaction) to stay version-agnostic. The commands
-        // remain available as /obsidian backup --pause / --cancel.
-        val pauseBtn = Component.literal("[ ⏸️ 暂停: /obsidian backup --pause ]")
-            .withStyle(Style.EMPTY
-                .withColor(ChatFormatting.GOLD)
-                .withBold(true))
-
-        val stopBtn = Component.literal("[ 🛑 终止: /obsidian backup --cancel ]")
-            .withStyle(Style.EMPTY
-                .withColor(ChatFormatting.RED)
-                .withBold(true))
-
-        return Component.literal("  ")
-            .append(pauseBtn)
-            .append("  ")
-            .append(stopBtn)
+        return Component.literal("查看帮助 /ob help    取消备份 /ob backup --cancel")
+            .withStyle(ChatFormatting.GOLD)
     }
 
     fun topHeader(): MutableComponent {
@@ -165,7 +149,7 @@ class ChatRenderer {
     }
 
     /**
-     * Builds a formatted chat line for the /obsidian status output,
+     * Builds a formatted chat line for the /obackup status output,
      * mirroring the layout specified in mainidea.md.
      */
     fun renderFullStatus(status: com.obsidian.backup.common.IpcProtocol.StatusData): List<MutableComponent> {
